@@ -1,0 +1,1631 @@
+/* ——— INFINITE STAIR · 瑞士国际主义 HUD ——— */
+
+:root {
+  --ink: #111110;
+  --paper: #f1f0ec;
+  --gray: #6f6e69;
+  --hairline: #111110;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+body {
+  font-family: Arial, "Helvetica Neue", Helvetica, "FZLanTingHeiS-R-GB", "方正兰亭黑简体", "PingFang SC", sans-serif;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+.stage {
+  position: fixed;
+  inset: 0;
+}
+
+/* ——— 背景网格：32px 建筑制图方格，极浅黑线，位于 3D 画布之下 ——— */
+.stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(17, 17, 16, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 17, 16, 0.12) 1px, transparent 1px);
+  background-size: var(--grid-cell, 32px) var(--grid-cell, 32px);
+  background-position: left top; /* 原点对齐左上，贴边 UI 天然落在网格上 */
+}
+.stair-mount {
+  z-index: 1; /* 画布压在网格上 */
+}
+
+.stair-mount {
+  position: absolute;
+  inset: 0;
+  cursor: ns-resize;
+}
+.stair-mount canvas {
+  display: block;
+}
+
+/* ——— HUD 网格 ——— */
+
+.hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 20px 28px;
+  pointer-events: none;
+  letter-spacing: 0.02em;
+}
+
+.hud-top {
+  top: 0;
+}
+
+.hud-bottom {
+  bottom: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.hud-cell {
+  min-width: 0;
+}
+
+.hud-right {
+  text-align: right;
+}
+
+.hud-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.hud-num {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-sub {
+  margin: 6px 0 0;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  color: var(--gray);
+  line-height: 1.5;
+}
+
+/* 周期间进度条 */
+.progress-track {
+  margin-top: 10px;
+  width: 180px;
+  height: 2px;
+  background: #cfceC9;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--ink);
+  transition: width 0.25s linear;
+}
+
+/* ——— 开场提示 ——— */
+
+.intro {
+  position: absolute;
+  left: 50%;
+  bottom: 18%;
+  transform: translateX(-50%);
+  z-index: 10;
+  text-align: center;
+  pointer-events: none;
+  transition: opacity 1.1s ease, transform 1.1s ease;
+}
+
+.intro-hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(12px);
+}
+
+.intro-cn {
+  margin: 0 0 8px;
+  font-size: 13px;
+  letter-spacing: 0.65em;
+  text-indent: 0.65em;
+  font-weight: 500;
+}
+
+.intro-en {
+  margin: 0;
+  font-size: 9px;
+  letter-spacing: 0.34em;
+  color: var(--gray);
+}
+
+.intro-line {
+  margin: 14px auto 0;
+  width: 1px;
+  height: 42px;
+  background: var(--ink);
+  animation: drip 2.2s ease-in-out infinite;
+  transform-origin: top;
+}
+
+@keyframes drip {
+  0% { transform: scaleY(0); }
+  45% { transform: scaleY(1); }
+  100% { transform: scaleY(1); opacity: 0; }
+}
+
+@media (max-width: 640px) {
+  .hud { padding: 14px 16px; }
+  .hud-title, .hud-num { font-size: 15px; }
+  .progress-track { width: 110px; }
+}
+
+/* ——— 案例详情页 /case/:id ——— */
+
+.case-page {
+  height: 100%;
+  overflow-y: auto;
+  min-height: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 20px 28px 40px;
+  letter-spacing: 0.02em;
+}
+
+.case-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.case-back {
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--ink);
+  padding-bottom: 2px;
+}
+
+.case-index {
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: var(--gray);
+}
+
+.case-rule {
+  height: 1px;
+  background: var(--hairline);
+  margin: 16px 0 24px;
+}
+
+/* 标题行：编号 + 名称 + 元信息 */
+.case-title-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 36px;
+  align-items: end;
+}
+
+.case-num {
+  margin: 0;
+  font-size: 96px;
+  font-weight: 700;
+  line-height: 0.85;
+  letter-spacing: -0.02em;
+}
+
+.case-word {
+  margin: 0;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+
+.case-name {
+  margin: 8px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  color: var(--gray);
+}
+
+.case-meta {
+  display: flex;
+  gap: 36px;
+  margin: 0;
+}
+
+.case-meta dt {
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: var(--gray);
+  margin-bottom: 6px;
+}
+
+.case-meta dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+/* 图片区（原型：字体占位面板） */
+.case-image {
+  margin: 24px 0 0;
+  height: 46vh;
+  min-height: 280px;
+  background: #e6e4de;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.case-image-word {
+  font-size: clamp(64px, 14vw, 190px);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #d3d1ca;
+  line-height: 1;
+  user-select: none;
+}
+
+.case-image figcaption {
+  position: absolute;
+  left: 16px;
+  bottom: 12px;
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  color: var(--gray);
+}
+
+/* 文字区 */
+.case-body {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 48px;
+  margin-top: 32px;
+}
+
+.case-h {
+  margin: 0 0 12px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: 8px;
+}
+
+.case-h-gap {
+  margin-top: 28px;
+}
+
+.case-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.9;
+  max-width: 56ch;
+}
+
+.case-kw {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.case-kw li {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  padding: 7px 0;
+  border-bottom: 1px solid #d9d8d3;
+}
+
+.case-details {
+  margin: 0;
+}
+
+.case-detail-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-bottom: 1px solid #d9d8d3;
+}
+
+.case-detail-row dt {
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  color: var(--gray);
+}
+
+.case-detail-row dd {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-align: right;
+}
+
+.case-nav {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 20px;
+}
+
+.case-nav a {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--ink);
+  padding-bottom: 2px;
+}
+
+@media (max-width: 760px) {
+  .case-page { padding: 14px 16px 32px; }
+  .case-title-row { grid-template-columns: 1fr; gap: 16px; }
+  .case-num { font-size: 64px; }
+  .case-body { grid-template-columns: 1fr; gap: 28px; }
+}
+
+/* ——— 立体楼梯入口按钮（右上角） ——— */
+
+.launch-btn {
+  position: absolute;
+  top: 78px;
+  right: 28px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 10px 14px;
+  background: transparent;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  cursor: pointer;
+  font-family: inherit;
+  letter-spacing: 0.02em;
+  transition: background 0.25s ease, color 0.25s ease, opacity 0.4s ease;
+}
+
+.launch-btn:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.launch-btn-cn {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+  line-height: 1;
+}
+
+.launch-btn-en {
+  font-size: 8px;
+  letter-spacing: 0.26em;
+  opacity: 0.7;
+}
+
+.launch-btn-on {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 转场期间 HUD 同步淡出，视线全部交给楼梯 */
+.stage-launching .hud,
+.stage-launching .hud-rule,
+.stage-launching .intro {
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+
+.hud,
+.hud-rule {
+  transition: opacity 0.5s ease;
+}
+
+/* ——— 上冲转场白场（淡入遮住 → 立体楼梯就绪后淡出揭开） ——— */
+
+.launch-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: #ffffff; /* 与立体楼梯页面的纸白一致 */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1s cubic-bezier(0.6, 0, 0.8, 0.4);
+}
+
+.launch-veil-on {
+  opacity: 1;
+}
+
+/* ——— 立体楼梯 docking 层（上冲转场的衔接画面） ——— */
+
+.dock-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+  background: transparent;
+}
+
+.dock-frame-in {
+  opacity: 1;
+}
+
+.liti-back-btn {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* ——— 立体楼梯页 /liti ——— */
+
+.liti-page {
+  position: fixed;
+  inset: 0;
+  background: #ffffff;
+}
+
+.liti-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  animation: liti-in 1s ease 0.05s both;
+}
+
+@keyframes liti-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.liti-back {
+  position: absolute;
+  bottom: 28px;
+  left: 28px;
+  z-index: 40;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #111110;
+  color: #111110;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-decoration: none;
+  transition: background 0.25s ease, color 0.25s ease;
+}
+
+.liti-back:hover {
+  background: #111110;
+  color: #f1f0ec;
+}
+
+@media (max-width: 640px) {
+  .launch-btn { top: 66px; right: 16px; }
+  .liti-back { bottom: 16px; left: 16px; }
+}
+
+
+/* ——— 先锋黑白 UI 覆写（参考 Central studio 平面风格） ——— */
+
+:root {
+  --paper: #ffffff;
+  --ink: #111111;
+  --gray: #777777;
+}
+
+/* 标题：常规字重 grotesque + 黑色圆点 */
+.hud-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.hud-title::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ink);
+  flex: none;
+}
+.hud-num {
+  font-weight: 400;
+}
+.hud-sub {
+  letter-spacing: 0.08em;
+}
+
+/* 入口按钮 → 描边胶囊 */
+.launch-btn {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+  border-radius: 999px;
+  padding: 8px 18px;
+  border: 1px solid var(--ink);
+  background: rgba(255, 255, 255, 0.85);
+}
+.launch-btn-cn {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-indent: 0;
+}
+.launch-btn-en {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+/* 返回按钮 → 胶囊 */
+.liti-back {
+  border-radius: 999px;
+  padding: 8px 18px;
+}
+
+/* 详情页：纯白底 + 胶囊链接 + 标签 chip */
+.case-page {
+  background: #ffffff;
+}
+.case-back,
+.case-nav a,
+.case-ext {
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  padding: 6px 16px;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+.case-back:hover,
+.case-nav a:hover,
+.case-ext:hover {
+  background: var(--ink);
+  color: #ffffff;
+}
+.case-h {
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  border-bottom: 1px solid var(--ink);
+}
+.case-kw {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.case-kw li {
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.case-num {
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.case-word {
+  letter-spacing: -0.01em;
+}
+.case-rule {
+  background: var(--ink);
+}
+
+/* ——— Obys Experiment Space 风格覆写 ———
+   参数取自 experiment.obys.agency/about 实测：
+   · 微型字 13px / 行高 20px / 字距 -0.01em / 字重 400
+   · 展示字 大写 / 行高 0.9 / 字距 -0.055em / 字重 400
+   · 细分隔线 1px rgba(0,0,0,0.2)
+   · 字体以其定制 neo-grotesque 的免费近似 Archivo 呈现               */
+
+:root {
+  --ink: #000000;
+  --paper: #ffffff;
+  --gray: rgba(0, 0, 0, 0.2);
+  --hairline: rgba(0, 0, 0, 0.2);
+  --font: Arial, "Helvetica Neue", Helvetica, "PingFang SC", sans-serif;
+}
+
+body {
+  font-family: var(--font);
+  color: #000000;
+}
+
+/* ——— HUD：13/20 微型字，无装饰圆点 ——— */
+
+.hud-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+}
+.hud-title::before {
+  content: none;
+}
+.hud-num {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+}
+.hud-sub {
+  margin-top: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: rgba(0, 0, 0, 0.2);
+}
+.hud-bottom {
+  border-top: 1px solid rgba(0, 0, 0, 0.2);
+}
+.progress-track {
+  background: rgba(0, 0, 0, 0.2);
+}
+.progress-fill {
+  background: #000000;
+}
+
+/* ——— 开场提示：同一套 13/20 ——— */
+
+.intro-cn {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  text-indent: 0;
+  color: #000000;
+}
+.intro-en {
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: rgba(0, 0, 0, 0.2);
+}
+.intro-line {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+/* ——— 入口 / 返回按钮 → 纯文字链接，悬停变淡 ——— */
+
+.launch-btn,
+.liti-back {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: #000000;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  transition: opacity 0.2s ease;
+}
+.launch-btn:hover,
+.liti-back:hover {
+  background: transparent;
+  color: #000000;
+  opacity: 0.3;
+}
+.launch-btn-cn {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+.launch-btn-en {
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  opacity: 1;
+}
+
+/* ——— 案例详情页 ——— */
+
+.case-page {
+  background: #ffffff;
+  color: #000000;
+}
+.case-index {
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: rgba(0, 0, 0, 0.2);
+}
+.case-rule {
+  height: 1px;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+/* 展示标题：大写 / 行高 0.9 / 字距 -0.055em / 字重 400 */
+.case-num {
+  font-size: 94px;
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -0.055em;
+}
+.case-word {
+  font-size: 94px;
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -0.055em;
+  text-transform: uppercase;
+}
+.case-name {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: rgba(0, 0, 0, 0.2);
+}
+
+/* 元信息：标签浅灰、数值纯黑，全部 13/20 */
+.case-meta dt {
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: rgba(0, 0, 0, 0.2);
+  margin-bottom: 0;
+}
+.case-meta dd {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: #000000;
+}
+
+/* 小节标题：标签式 13px + 细分隔线 */
+.case-h {
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.2);
+  padding-bottom: 0;
+  color: #000000;
+}
+.case-desc {
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: #000000;
+}
+
+/* 链接 → 纯文字，悬停变淡 */
+.case-back,
+.case-nav a,
+.case-ext {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: #000000;
+  transition: opacity 0.2s ease;
+}
+.case-back:hover,
+.case-nav a:hover,
+.case-ext:hover {
+  background: transparent;
+  color: #000000;
+  opacity: 0.3;
+}
+
+/* 关键词 / 明细：去胶囊化，改为细线分隔的列表行 */
+.case-kw {
+  display: block;
+}
+.case-kw li {
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.2);
+  padding: 4px 0;
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: #000000;
+}
+.case-detail-row {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.2);
+  padding: 4px 0;
+}
+.case-detail-row dt {
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: rgba(0, 0, 0, 0.2);
+}
+.case-detail-row dd {
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: #000000;
+}
+.case-image figcaption {
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: rgba(0, 0, 0, 0.2);
+}
+
+@media (max-width: 760px) {
+  .case-num,
+  .case-word {
+    font-size: 48px;
+  }
+}
+
+/* ——— 主页大版式：顶部导航 + 右侧超大展示字 ———
+   布局参考 Experiment Space 主页：细线列表 / 大字混排                 */
+
+/* 覆盖层默认不拦截滚轮与点击，可点元素单独放开 */
+.nav,
+.hero {
+  position: absolute;
+  z-index: 12;
+  pointer-events: none;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+}
+
+/* ——— 顶部导航栏：左侧竖排贴边方块 + 右侧联系（无底色条） ——— */
+.nav {
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 0;
+  color: #000000;
+}
+.nav-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+.nav-link {
+  display: inline-block;
+  color: #000000;
+  pointer-events: auto;
+  cursor: pointer;
+  text-decoration: none;
+  background: #ffffff;
+  border: 1px solid #111111;
+  border-radius: 0;
+  padding: 5px 10px;
+  margin-top: -1px;
+  font-size: 15px;
+  font-weight: 500;
+  transition: background 0.22s ease, color 0.22s ease;
+}
+.nav-side .nav-link:first-child {
+  margin-top: 0;
+}
+.nav-link:hover {
+  background: #111111;
+  color: #ffffff;
+}
+.nav-current {
+  background: #111111;
+  color: #ffffff;
+  cursor: default;
+}
+.nav-current:hover {
+  background: #111111;
+  color: #ffffff;
+}
+.nav-btn {
+  letter-spacing: inherit;
+}
+/* 形变图标按钮：无白底黑框，图标直接浮在画面上（悬停反色交给图标自身形变） */
+.nav-icon-btn,
+.nav-icon-btn:hover {
+  background: transparent;
+  border: none;
+  color: inherit;
+  padding: 6px 8px;
+}
+.nav-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.nav-icon-btn .icon-morph {
+  display: block;
+  cursor: pointer;
+}
+/* 大图标：精确占 3×3 格（上下左右都贴格线），无内距 */
+.nav-icon-big,
+.nav-icon-big:hover {
+  padding: 0;
+  width: calc(var(--grid-cell, 32px) * 3);
+  height: calc(var(--grid-cell, 32px) * 3);
+}
+.nav-icon-big canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* 文字提示：默认收在画面左缘外，悬停左侧图标时从左边向右依次滑出 */
+.nav-tip {
+  transform: translateX(-115%);
+  opacity: 0;
+  transition:
+    transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.3s ease,
+    background 0.22s ease,
+    color 0.22s ease;
+}
+.nav-left:hover .nav-tip,
+.nav-left:focus-within .nav-tip {
+  transform: translateX(0);
+  opacity: 1;
+}
+/* 索引入口：hover 提示组的第三个，排在「立体楼梯 3D」下面 */
+.nav-left .nav-tip:nth-child(2) { transition-delay: 0s; }
+.nav-left .nav-tip:nth-child(3) { transition-delay: 0.1s; }
+.nav-left .nav-tip:nth-child(4) { transition-delay: 0.2s; }
+/* 三个提示按钮：每个精确 1 格高，上下边都落在格线上；相邻共用 1px 描边不重叠 */
+.nav-left .nav-tip {
+  height: var(--grid-cell, 32px);
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0;
+  border-top: none;
+}
+.nav-left .nav-current.nav-tip { border-top: 1px solid #111111; }
+/* 联系按钮：宽度取整格，右缘贴画面右缘格线，文字居中 */
+.nav-right .nav-link {
+  width: calc(var(--grid-cell, 32px) * 4);
+  box-sizing: border-box;
+  padding-left: 0;
+  padding-right: 0;
+  text-align: center;
+}
+.nav-right {
+  color: #000000;
+}
+.nav-right .nav-link {
+  margin-top: 0;
+}
+
+/* 开屏不显示导视：条带退出（用户首次滚动）后导航才淡入 */
+.nav {
+  opacity: 0;
+}
+.nav.nav-show {
+  opacity: 1;
+}
+.nav:not(.nav-show) .nav-link,
+.nav:not(.nav-show) .nav-icon-btn {
+  pointer-events: none;
+}
+.nav-num,
+.nav-clock {
+  font-variant-numeric: tabular-nums;
+}
+.nav-clock {
+  color: rgba(0, 0, 0, 0.4);
+}
+
+/* ——— 白色幕布：条带进入期间页面纯白；条带退出后延迟淡出显影 ——— */
+.veil {
+  position: absolute;
+  inset: 0;
+  z-index: 11; /* 低于 hero/nav(12)，高于 3D 画布与背景网格 */
+  background: #ffffff;
+  pointer-events: none;
+}
+.veil.veil-off {
+  opacity: 0;
+  transition: opacity 0.9s ease 1.05s; /* 等条带基本退出后再淡出 */
+}
+
+/* ——— 开屏条幅：每行从左边缘排满（左侧空条 + 右侧文字块），
+       行间零重叠单线分隔，行高吸附网格，与黄色顶条之间留 1 格间距 ——— */
+.hero {
+  left: 0;
+  right: 0;
+  top: 0; /* 整屏排满：从画面顶边开始 */
+  color: #000000;
+  user-select: none;
+}
+.hero-title,
+.hero-state {
+  margin: 0;
+  font-weight: 300;
+  text-transform: uppercase;
+  line-height: 0.9;
+  letter-spacing: -0.055em;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch; /* 每行通栏 */
+}
+.hero-title {
+  font-size: clamp(64px, 9vw, 168px);
+}
+.hero-state {
+  margin-top: 0;
+  font-size: clamp(40px, 5.6vw, 104px);
+  color: #000000;
+}
+/* 整行 = 左侧空条（撑满）+ 右侧文字块（宽度随字）；
+   竖向分隔线位置随文字长度参差 */
+.hero-row {
+  display: flex;
+  width: 100%;
+  align-items: stretch;
+  transform: translateX(-102%);
+  opacity: 0;
+  transition:
+    transform 0.8s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.45s ease;
+}
+.hero-fill {
+  flex: 1 1 auto;
+  background: #ffffff;
+  border: 2px solid #000000;
+  border-right: none;
+  box-sizing: border-box;
+}
+.hero-line {
+  flex: none;
+  background: #ffffff;
+  border: 2px solid #000000;
+  padding: 4px 8px; /* 吸附 8px 栅格 */
+  box-sizing: border-box;
+  display: flex;
+  align-items: center; /* 高度吸附网格后文字仍垂直居中 */
+}
+/* 相邻行（含各组交界）不再重叠：下行的上边框取消，
+   分界线只保留上行的下边框，视觉上是干净的单线 */
+.hero-title .hero-row + .hero-row .hero-fill,
+.hero-title .hero-row + .hero-row .hero-line,
+.hero-state .hero-row + .hero-row .hero-fill,
+.hero-state .hero-row + .hero-row .hero-line,
+.hero-state .hero-row:first-child .hero-fill,
+.hero-state .hero-row:first-child .hero-line,
+.hero-title .hero-row:first-child .hero-fill,
+.hero-title .hero-row:first-child .hero-line,
+.hero-top .hero-row + .hero-row .hero-fill,
+.hero-tail .hero-row .hero-fill {
+  border-top: none;
+}
+/* 顶部补条（各 1 格高）与底部补齐条带 */
+.hero-top,
+.hero-tail {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.hero-top .hero-row {
+  height: var(--grid-cell, 32px);
+}
+.hero-filler .hero-fill {
+  width: 100%;
+  border-right: 2px solid #000000; /* 空条没有右侧文字块，右边框要补上 */
+}
+
+/* 进入页面：大标题先行、句子随后，整行逐行从左侧滑入；
+   滚动滚轮后：同样次序逐行向右滑出 */
+.hero.hero-on .hero-row {
+  transform: translateX(0);
+  opacity: 1;
+}
+.hero.hero-out .hero-row {
+  transform: translateX(102%);
+  opacity: 0;
+}
+/* 从上往下依次进入：顶部空条 → 大标题 → 句子 → 底部空条 */
+.hero-top .hero-row:nth-child(1) { transition-delay: 0.05s; }
+.hero-top .hero-row:nth-child(2) { transition-delay: 0.18s; }
+.hero-title .hero-row:nth-child(1) { transition-delay: 0.34s; }
+.hero-title .hero-row:nth-child(2) { transition-delay: 0.52s; }
+.hero-state .hero-row:nth-child(1) { transition-delay: 0.72s; }
+.hero-state .hero-row:nth-child(2) { transition-delay: 0.9s; }
+.hero-state .hero-row:nth-child(3) { transition-delay: 1.08s; }
+
+/* 转场期间 UI 同步淡出 */
+.stage-launching .nav,
+.stage-launching .hero {
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+.nav,
+.hero {
+  transition: opacity 0.5s ease;
+}
+
+@media (max-width: 900px) {
+  .hero {
+    top: 0;
+  }
+  .hero-title {
+    font-size: clamp(48px, 13vw, 96px);
+  }
+  .hero-state {
+    font-size: clamp(30px, 8vw, 56px);
+  }
+}
+
+/* ——— 调参小工具：左下角贴边长方块，与导航同一语言 ——— */
+.tune {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.tune-toggle {
+  appearance: none;
+  border: 2px solid var(--ink);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 14px;
+  cursor: pointer;
+  margin: -2px 0 0 -2px;
+}
+.tune-toggle:hover {
+  background: var(--ink);
+  color: #ffffff;
+}
+.tune-panel {
+  border: 2px solid var(--ink);
+  border-bottom: none;
+  background: #ffffff;
+  padding: 10px 14px 12px;
+  margin-left: -2px;
+  width: 240px;
+}
+.tune-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 0;
+  cursor: default;
+}
+.tune-label {
+  width: 86px;
+  flex: none;
+  white-space: nowrap;
+}
+.tune-label em {
+  font-style: normal;
+  color: var(--gray);
+  font-size: 10px;
+  margin-left: 3px;
+}
+.tune-row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--ink);
+  height: 12px;
+}
+.tune-value {
+  width: 40px;
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--gray);
+  font-size: 11px;
+}
+.tune-color-row input[type='color'] {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 2px solid var(--ink);
+  background: none;
+  width: 40px;
+  height: 18px;
+  padding: 0;
+  cursor: pointer;
+}
+.tune-color-row input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 1px;
+}
+.tune-color-row input[type='color']::-webkit-color-swatch {
+  border: none;
+}
+.tune-color-row .tune-value {
+  text-transform: uppercase;
+}
+.tune-reset {
+  appearance: none;
+  border: 2px solid var(--ink);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  padding: 4px 10px;
+  margin-top: 8px;
+  cursor: pointer;
+}
+.tune-reset:hover {
+  background: var(--ink);
+  color: #ffffff;
+}
+
+/* ——— 台阶信息框：黄绿半透明（R245 G255 B0），贴网格、距画面边缘一格，
+       点击台阶从右侧滑入，点空白处滑出 ——— */
+.step-panel {
+  position: absolute;
+  z-index: 13;
+  top: var(--grid-cell, 32px);
+  right: var(--grid-cell, 32px);
+  bottom: var(--grid-cell, 32px);
+  width: calc(var(--grid-cell, 32px) * 14);
+  max-width: calc(100vw - var(--grid-cell, 32px) * 2);
+  box-sizing: border-box;
+  /* 实色绿块（与台阶悬停反色同色 #45fb46），硬边无渐变，
+     黑色描边与台阶踢面描边同粗 */
+  background: rgb(69, 251, 70);
+  border: 1.3px solid #111111;
+  padding: var(--grid-cell, 32px);
+  overflow-y: auto;
+  pointer-events: none;
+  transform: translateX(calc(100% + var(--grid-cell, 32px) + 8px));
+  transition: transform 0.42s cubic-bezier(0.32, 0.72, 0, 1);
+  font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+  color: #111111;
+}
+.step-panel.step-panel-on {
+  pointer-events: auto;
+  transform: translateX(0);
+}
+/* 排版按参考图：左上角大字母 → 中文文案 → 英文文案，
+   间距与字号以网格为基准 */
+.step-panel-letter {
+  font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+  font-weight: 700;
+  font-size: calc(var(--grid-cell, 32px) * 1.9);
+  line-height: 1;
+  margin: 0 0 calc(var(--grid-cell, 32px) * 1.5);
+}
+.step-panel-zh {
+  /* 与英文块之间严格一格间距，英文块顶边落在网格线上 */
+  margin: 0 0 var(--grid-cell, 32px);
+}
+.step-panel-zh p {
+  margin: 0 0 1em;
+  font-size: 15px;
+  line-height: 1.75;
+}
+.step-panel-zh p:last-child {
+  margin-bottom: 0;
+}
+.step-panel-en {
+  /* 英文块比中文窄：占 8 格宽、靠右对齐（参考图版式） */
+  width: calc(var(--grid-cell, 32px) * 8);
+  margin: 0 0 0 auto;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.step-panel p:last-child {
+  margin-bottom: 0;
+}
+/* 转场进立体楼梯时信息框同步淡出 */
+.stage-launching .step-panel {
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+
+/* ——— 信息框右下角圆圈箭头按钮（与信息框同步滑入滑出；
+       出现圆圈与箭头以线条生长方式绘出） ——— */
+.panel-go {
+  position: absolute;
+  z-index: 14;
+  right: calc(var(--grid-cell, 32px) * 2);
+  bottom: calc(var(--grid-cell, 32px) * 2);
+  width: calc(var(--grid-cell, 32px) * 3.6);
+  height: calc(var(--grid-cell, 32px) * 3.6);
+  padding: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  pointer-events: none;
+  transform: translateX(calc(100% + var(--grid-cell, 32px) * 2));
+  transition: transform 0.42s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.panel-go svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.panel-go .pg-ring,
+.panel-go .pg-arrow {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 3.5;
+  stroke-linecap: square;
+}
+/* 线条生长：圆圈周长 ≈ 2π×29 ≈ 182.2；箭头折线长 ≈ 26+17+17 = 60 */
+.panel-go .pg-ring {
+  stroke-dasharray: 183;
+  stroke-dashoffset: 183;
+  transform: rotate(-90deg);
+  transform-origin: 32px 32px;
+}
+.panel-go .pg-arrow {
+  stroke-dasharray: 60;
+  stroke-dashoffset: 60;
+}
+.panel-go.panel-go-on {
+  pointer-events: auto;
+  transform: translateX(0);
+}
+.panel-go.panel-go-on .pg-ring {
+  animation: panel-go-draw 0.6s cubic-bezier(0.5, 0, 0.2, 1) 0.3s forwards;
+}
+.panel-go.panel-go-on .pg-arrow {
+  animation: panel-go-draw 0.45s cubic-bezier(0.5, 0, 0.2, 1) 0.75s forwards;
+}
+@keyframes panel-go-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.panel-go:hover .pg-ring,
+.panel-go:hover .pg-arrow {
+  stroke: #111111;
+  transition: stroke 0.18s ease;
+}
+
+/* ——— 索引页转场：绿卡片 → 中缝绿条，楼梯 → 左白栏，黑右栏合拢 ——— */
+.morph {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+/* 绿条：起始 = 信息框原位（右1格、宽14格、上下各1格），
+   终态 = 索引页中缝（left 56vw 起、宽1格、通顶到底），颜色过渡到索引页绿 #8ff766 */
+.morph-band {
+  position: absolute;
+  top: var(--grid-cell, 32px);
+  bottom: var(--grid-cell, 32px);
+  right: var(--grid-cell, 32px);
+  width: calc(var(--grid-cell, 32px) * 14);
+  background: rgb(69, 251, 70);
+  animation: morph-band 0.9s cubic-bezier(0.32, 0.72, 0, 1) 0.08s forwards;
+}
+@keyframes morph-band {
+  to {
+    top: 0;
+    bottom: 0;
+    right: calc(44vw - var(--grid-cell, 32px));
+    width: var(--grid-cell, 32px);
+    background: #8ff766;
+  }
+}
+/* 左白栏：56vw，容器透明静止；白色条目行（2格高、黑色行线）从右侧逐条错峰滑入，
+   像是楼梯立面一条条变成案例条目 */
+.morph-left {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 56vw;
+}
+.morph-row {
+  width: 100%;
+  background: #ffffff;
+  border-bottom: 1.3px solid rgba(17, 17, 17, 0.9);
+  box-sizing: border-box;
+  transform: translateX(102%);
+  animation: morph-row-in 0.72s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  will-change: transform;
+}
+@keyframes morph-row-in {
+  to { transform: translateX(0); }
+}
+/* 右黑栏：绿条以右，从右边划入 */
+.morph-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(56vw + var(--grid-cell, 32px));
+  right: 0;
+  background: #000000;
+  transform: translateX(101%);
+  animation: morph-slide-in-r 0.8s cubic-bezier(0.32, 0.72, 0, 1) 0.18s forwards;
+}
+@keyframes morph-slide-in-r {
+  to { transform: translateX(0); }
+}
+/* 转场期间：楼梯不变形，整体向左移出并渐隐（立面化作左栏条目），导航与信息框快速退场 */
+.stage-morphing .stair-mount {
+  transform: translateX(-30vw);
+  opacity: 0;
+  transition:
+    transform 0.95s cubic-bezier(0.32, 0.72, 0, 1) 0.05s,
+    opacity 0.55s ease 0.38s;
+}
+.stage-morphing .nav,
+.stage-morphing .step-panel,
+.stage-morphing .panel-go {
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+/* 从索引页返回：楼梯从左侧滑回复位（索引页条目收拢的镜像衔接） */
+.stage-returning .stair-mount {
+  animation: return-slide 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes return-slide {
+  from { transform: translateX(-30vw); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* ——— 黑白百叶窗开屏：整页覆盖（z 最高），点箭头后整页向右滑出 ——— */
+.blinds-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: #0b0b0b;
+  overflow: hidden;
+  transition: transform 0.95s cubic-bezier(0.65, 0, 0.2, 1);
+}
+.blinds-intro.blinds-out {
+  transform: translateX(102%);
+  pointer-events: none;
+}
+/* 转场收尾：墙面已转纯白，整层淡出，露出底下的滚动楼梯白场 */
+.blinds-intro.blinds-fade {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease 0.05s;
+}
+.blinds-mount {
+  position: absolute;
+  inset: 0;
+}
+.blinds-mount canvas {
+  display: block;
+}
+.blinds-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  color: #ffffff;
+  font: 500 13px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: 0.35em;
+  pointer-events: none;
+  mix-blend-mode: difference;
+  white-space: nowrap;
+}
+/* 开屏左右下角逐字 */
+.blinds-corner {
+  position: fixed;
+  bottom: 26px;
+  color: #2ef02d;
+  font: 500 15px/1.4 "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: 0.18em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.blinds-corner-bl { left: 30px; }
+.blinds-corner-br { right: 30px; }
+#enter-arrow {
+  position: fixed;
+  right: 6vw;
+  top: 50%;
+  width: min(170px, 18vw);
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+#enter-arrow svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  transition: filter 0.35s;
+}
+#enter-arrow.ready {
+  pointer-events: auto;
+  cursor: pointer;
+}
+#enter-arrow.ready svg {
+  animation: arrow-bob 2.4s ease-in-out infinite;
+}
+#enter-arrow.ready:hover svg {
+  filter: drop-shadow(0 0 12px rgba(46, 240, 45, 0.6));
+}
+@keyframes arrow-bob {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(10px); }
+}
+
+/* ——— 百叶窗转场：开屏画面定格快照切成 10 条横条，从上到下错峰向右滑出 ——— */
+.blinds-mount-off {
+  opacity: 0;
+}
+.blinds-strips {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.blinds-strip {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 10.3vh; /* 微重叠，避免条间露缝 */
+  background-repeat: no-repeat;
+  transform: translateX(0);
+  animation: blinds-strip-out 0.7s cubic-bezier(0.65, 0, 0.2, 1) forwards;
+}
+@keyframes blinds-strip-out {
+  to {
+    transform: translateX(102%);
+  }
+}
+
+/* ——— 百叶窗转场：纯白色竖条从右往左依次合上（每条从右缘向左展开），
+       整屏变白后整层淡出，露出滚动楼梯白场 ——— */
+.blinds-slats {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.blinds-slat {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: #ffffff;
+  transform: scaleX(0);
+  transform-origin: right center;
+  animation: blinds-slat-in 0.62s cubic-bezier(0.65, 0, 0.15, 1) forwards;
+}
+@keyframes blinds-slat-in {
+  to {
+    transform: scaleX(1);
+  }
+}

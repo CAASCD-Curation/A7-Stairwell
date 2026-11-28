@@ -1,0 +1,2187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>楼梯间 STAIRWELL · 垂直的过渡空间</title>
+<script>/* 直达档案页（?work=1）不加载 three.js：档案层是纯 DOM，不需要 3D */
+if (!new URLSearchParams(location.search).has("work")) {
+  document.write('<script src="vendor/three.min.js"><\/script>');
+}</script>
+<style>
+  :root {
+    --paper: #FFFFFF;
+    --ink: #111111;
+    --ink-soft: #777777;
+    --red: #da0000;
+    --hairline: rgba(17, 17, 17, 0.18);
+    --surface: rgba(255, 255, 255, 0.94);
+    --serif: Arial, "Helvetica Neue", "FZLanTingHeiS-R-GB", "方正兰亭黑简体", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --sans: Arial, "Helvetica Neue", "FZLanTingHeiS-R-GB", "方正兰亭黑简体", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --hand: Arial, "FZLanTingHeiS-R-GB", "方正兰亭黑简体", "PingFang SC", sans-serif;
+    --grid-cell: 32px; /* 与滚动楼梯同一栅格算法，JS 实时更新 */
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--serif);
+    -webkit-font-smoothing: antialiased;
+  }
+  canvas#stage { position: fixed; inset: 0; z-index: 0; display: block; cursor: grab; }
+
+  /* 纸面颗粒：整页覆一层淡淡的纸纹 */
+  .grain {
+    position: fixed; inset: 0; z-index: 3; pointer-events: none;
+    opacity: 0.5; mix-blend-mode: multiply;
+    background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 0.42 0 0 0 0 0.39 0 0 0 0 0.33 0 0 0 0.045 0"/></filter><rect width="220" height="220" filter="url(%23n)"/></svg>');
+  }
+
+  /* 极轻的边缘压暗，让视线聚到梯井 */
+  .vignette {
+    position: fixed; inset: 0; z-index: 2; pointer-events: none;
+    background: radial-gradient(ellipse 90% 85% at 50% 48%,
+      rgba(0,0,0,0) 62%, rgba(17,17,17,0.08) 100%);
+  }
+
+  /* 极淡的绘图纸横线参考格 */
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: 2; pointer-events: none;
+    background: repeating-linear-gradient(to bottom,
+      rgba(17,17,17,0.020) 0, rgba(17,17,17,0.020) 1px,
+      transparent 1px, transparent 30px);
+  }
+
+  /* ===== 顶部信息条 ===== */
+  header {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 26px 4vw; pointer-events: none;
+    opacity: 0; transition: opacity 1.2s ease 0.2s;
+  }
+  body.ready header { opacity: 1; }
+  header .brand { font-size: 15px; font-weight: 600; letter-spacing: 0.1em; }
+  header .brand em { font-style: italic; font-weight: 300; }
+  header .brand span {
+    display: block; margin-top: 4px;
+    font-family: var(--sans); font-weight: 200; font-size: 9px;
+    letter-spacing: 0.42em; color: var(--ink-soft); text-transform: uppercase;
+  }
+  header .floor {
+    font-family: var(--sans); font-weight: 200; font-size: 11px;
+    letter-spacing: 0.3em; color: var(--ink-soft); text-transform: uppercase;
+    font-variant-numeric: tabular-nums;
+  }
+  header .floor b {
+    font-family: var(--serif); font-style: italic; font-weight: 300;
+    font-size: 22px; color: var(--ink); letter-spacing: 0;
+  }
+  header .floor b i { font-style: italic; color: var(--ink); }
+
+  /* ===== 底部进度 ===== */
+  #progress {
+    position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%);
+    z-index: 10; display: flex; flex-direction: column; align-items: center; gap: 12px;
+    pointer-events: none; opacity: 0; transition: opacity 1.2s ease 0.4s;
+  }
+  body.ready #progress { opacity: 1; }
+  #progress .track { width: 148px; height: 1px; background: var(--hairline); position: relative; }
+  #progress .fill {
+    position: absolute; left: 0; top: -0.5px; height: 2px; width: 0%;
+    background: var(--red);
+  }
+  #progress .read {
+    font-family: var(--sans); font-weight: 200; font-size: 9px;
+    letter-spacing: 0.4em; color: var(--ink-soft); text-transform: uppercase;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ===== 开场遮罩（手绘感） ===== */
+  #intro {
+    position: fixed; inset: 0; z-index: 40;
+    background: var(--paper);
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    transition: opacity 1.1s ease, visibility 1.1s;
+  }
+  #intro.gone { opacity: 0; visibility: hidden; pointer-events: none; }
+  #intro .kicker {
+    font-family: var(--sans); font-weight: 500; font-size: 11px;
+    letter-spacing: 0.42em; color: var(--ink-soft); text-transform: uppercase;
+    margin-bottom: 30px; opacity: 0; transition: opacity 1s ease 0.3s;
+  }
+  #intro h1 {
+    font-weight: 400; font-size: clamp(40px, 7vw, 88px);
+    letter-spacing: 0.22em; line-height: 1.1; text-indent: 0.22em;
+    opacity: 0; transform: translateY(18px);
+    transition: opacity 1.1s cubic-bezier(.2,.8,.2,1) 0.55s, transform 1.1s cubic-bezier(.2,.8,.2,1) 0.55s;
+  }
+  #intro .en {
+    margin-top: 18px;
+    font-style: italic; font-weight: 300; font-size: clamp(15px, 1.6vw, 20px);
+    color: var(--ink-soft); letter-spacing: 0.12em;
+    opacity: 0; transition: opacity 1s ease 0.9s;
+  }
+  #intro .rule { width: 44px; height: 1px; background: var(--hairline); margin-top: 34px;
+    opacity: 0; transition: opacity 1s ease 1.1s; }
+  #intro .hint {
+    margin-top: 28px;
+    font-family: var(--sans); font-weight: 300; font-size: 13px;
+    letter-spacing: 0.34em; color: var(--ink-soft);
+    opacity: 0; transition: opacity 1s ease 1.3s;
+  }
+  #intro.on .kicker, #intro.on h1, #intro.on .en, #intro.on .rule { opacity: 1; transform: none; }
+  #intro.on .hint { opacity: 1; }
+
+  /* ===== 遮罩：面板打开时轻微压暗背景，3D 场景保持可见 ===== */
+  #scrim {
+    position: fixed; inset: 0; z-index: 25;
+    background: rgba(255, 255, 255, 0.55);
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.4s var(--ease-out);
+  }
+  #scrim.show { opacity: 1; pointer-events: auto; }
+
+  /* ===== 侧边信息面板（墙面作品标签）：右侧滑出 ===== */
+  #panel {
+    position: fixed; top: 0; right: 0; z-index: 30;
+    width: min(480px, 42vw); height: 100vh; overflow-y: auto;
+    background: #ffffff;
+    border-left: 1px solid var(--hairline);
+    padding: 22px 30px 40px;
+    transform: translateX(102%);
+    transition: transform 0.4s var(--ease-out);
+  }
+  #panel.show { transform: translateX(0); }
+
+  /* ===== v19 拿下照片：从墙上飞出的中央翻页卡 ===== */
+  #peelCard {
+    position: fixed; z-index: 60;
+    transform-style: preserve-3d;
+    cursor: pointer;
+    will-change: left, top, width, height, transform;
+  }
+  #peelCard .pc-face {
+    position: absolute; inset: 0; box-sizing: border-box;
+    backface-visibility: hidden; -webkit-backface-visibility: hidden;
+    background: #ffffff;
+  }
+  #peelCard .pc-front {
+    padding: 6px; border: 1px solid var(--hairline);
+    box-shadow: 0 26px 70px rgba(0, 0, 0, 0.32);
+  }
+  #peelCard .pc-front img { width: 100%; height: 100%; display: block; background: #e9e6df; }
+  #peelCard .pc-back {
+    transform: rotateY(180deg);
+    border: 1px solid var(--hairline); padding: 20px 24px 16px; overflow-y: auto;
+    box-shadow: 0 26px 70px rgba(0, 0, 0, 0.32);
+    font-family: var(--sans); color: var(--ink);
+  }
+  #peelCard .pc-cat {
+    font-size: 10px; font-weight: 500; letter-spacing: 0.32em; text-transform: uppercase;
+    padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--hairline);
+  }
+  #peelCard .pc-title { font-family: var(--serif, serif); font-size: 19px; line-height: 1.5; margin-bottom: 14px; }
+  #peelCard .pc-meta .k { font-size: 9px; letter-spacing: 0.28em; color: var(--ink-soft); text-transform: uppercase; }
+  #peelCard .pc-meta .v { font-size: 12px; margin: 2px 0 10px; }
+  #peelCard .pc-more {
+    display: inline-block; margin-top: 6px; font-size: 11px; letter-spacing: 0.14em;
+    border-bottom: 1px solid var(--ink); cursor: pointer;
+  }
+  #peelCard .pc-hint { margin-top: 14px; font-size: 9px; letter-spacing: 0.2em; color: var(--ink-soft); }
+  #panel::-webkit-scrollbar { width: 3px; }
+  #panel::-webkit-scrollbar-thumb { background: var(--hairline); }
+
+  #panel .p-topbar {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding-bottom: 14px; margin-bottom: 20px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  #panel .p-cat {
+    font-family: var(--sans); font-weight: 500; font-size: 10px;
+    letter-spacing: 0.32em; text-transform: uppercase; color: var(--ink);
+  }
+  #panel .p-close {
+    font-family: var(--sans); font-weight: 400; font-size: 11px;
+    letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-soft);
+    cursor: pointer; background: none; border: none; padding: 4px 0;
+    transition: color 180ms ease;
+  }
+  #panel .p-close:hover { color: var(--ink); }
+
+  /* 作品图片：保持原始比例，不裁剪 */
+  #panel .p-img { width: 88%; margin: 4px auto 6px; display: block; border: 1px solid var(--hairline); }
+  #panel .p-imgcap {
+    width: 88%; margin: 0 auto 20px;
+    font-family: var(--sans); font-size: 9.5px; letter-spacing: 0.08em;
+    color: var(--ink-soft);
+  }
+
+  #panel .p-title { font-size: 26px; font-weight: 600; letter-spacing: 0.01em; line-height: 1.35; }
+
+  /* metadata：小写大写英文标签 + 普通黑色信息 */
+  #panel .p-meta { margin-top: 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
+  #panel .p-meta .k {
+    font-family: var(--sans); font-weight: 500; font-size: 9px;
+    letter-spacing: 0.3em; text-transform: uppercase; color: var(--ink-soft);
+    margin-bottom: 4px;
+  }
+  #panel .p-meta .v { font-size: 13px; color: var(--ink); line-height: 1.6; }
+
+  /* 查看详细解释：纯文字链接 + 箭头，hover 右移 + 细下划线 */
+  #panel .p-more {
+    display: inline-block; margin-top: 30px;
+    font-family: var(--sans); font-weight: 500; font-size: 12px;
+    letter-spacing: 0.2em; color: var(--ink); text-decoration: none;
+    cursor: pointer; border-bottom: 1px solid transparent;
+    transition: transform 180ms var(--ease-out), border-color 180ms ease;
+  }
+  #panel .p-more:hover { transform: translateX(6px); border-bottom-color: var(--ink); }
+
+  /* ===== 档案层：两层顶部导航 + 组合筛选索引 + 50/50 Detail Page =====
+     （排版数值已参数化为 --t-* 变量，供排版调试面板实时调节） */
+  #work {
+    position: fixed; inset: 0; z-index: 40;
+    background: #ffffff; overflow-y: auto;
+    transform: translateX(102%);
+    transition: transform 0.45s var(--ease-out);
+    font-family: var(--sans);
+  }
+  #work.show { transform: translateX(0); }
+  #work::-webkit-scrollbar { width: 3px; }
+  #work::-webkit-scrollbar-thumb { background: var(--hairline); }
+
+  /* —— 第一层：五个主题大类（纯文字导航）+ MENU —— */
+  .w-chrome {
+    position: sticky; top: 0; z-index: 3; background: #ffffff;
+    border-bottom: 1px solid #111111;
+  }
+  .w-navrow { display: flex; align-items: baseline; border-bottom: 1px solid #111111; }
+  .w-navrow button {
+    font-family: var(--sans); font-weight: 500; font-size: var(--t-nav, 16px);
+    letter-spacing: 0.14em; color: var(--ink); white-space: nowrap;
+    background: none; border: none; cursor: pointer;
+    padding: var(--t-navpad, 14px) 18px;
+  }
+  .w-navrow button:hover, .w-navrow button.on { background: #111111; color: #ffffff; }
+  .w-nav1 .w-back { font-size: 11px; letter-spacing: 0.18em; color: var(--ink-soft); }
+  .w-nav1 .w-themes { display: flex; flex: 1; flex-wrap: wrap; }
+  .w-nav1 .w-menu { margin-left: auto; letter-spacing: 0.32em; }
+  .w-navrow button .cnt {
+    font-family: Arial, sans-serif; font-size: 10px;
+    color: var(--ink-soft); margin-left: 6px; letter-spacing: 0.06em;
+  }
+  .w-navrow button:hover .cnt, .w-navrow button.on .cnt { color: #ffffff; }
+  .w-active .a-n {
+    font-family: Arial, sans-serif; font-size: 11px;
+    letter-spacing: 0.14em; color: var(--ink); margin-left: 12px;
+  }
+
+  /* —— 维度下拉标签面板 —— */
+  .w-drop { display: none; border-bottom: 1px solid #111111; padding: 10px 18px 16px; }
+  .w-drop.show { display: block; }
+  .w-drop .d-k { font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--ink-soft); margin: 4px 0 10px; }
+  .w-drop .d-tags { display: flex; flex-wrap: wrap; }
+  .w-drop .d-tags button {
+    font-family: var(--sans); font-size: 12px; color: var(--ink);
+    background: #ffffff; border: 1px solid #111111; cursor: pointer;
+    padding: 5px 12px; margin: -1px 0 0 -1px;
+  }
+  .w-drop .d-tags button:hover { background: #efefef; }
+  .w-drop .d-tags button.on { background: #111111; color: #ffffff; }
+
+  /* —— 当前筛选 chips —— */
+  .w-active { display: none; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #111111; padding: 8px 18px; }
+  .w-active.show { display: flex; }
+  .w-active .a-k { font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--ink-soft); margin-right: 12px; }
+  .w-active .chip {
+    font-family: var(--sans); font-size: 11px; color: var(--ink);
+    background: #ffffff; border: 1px solid #111111; cursor: pointer;
+    padding: 4px 10px; margin: 2px -1px 2px 0;
+  }
+  .w-active .chip:hover { background: #111111; color: #ffffff; }
+  .w-active .chip.theme { background: #111111; color: #ffffff; }
+  .w-active .chip.theme:hover { background: #ffffff; color: var(--ink); }
+  .w-active .clear {
+    font-size: 11px; letter-spacing: 0.18em; color: var(--ink-soft);
+    background: none; border: none; cursor: pointer; margin-left: 14px; padding: 4px 0;
+    text-decoration: underline; text-underline-offset: 3px;
+  }
+  .w-active .clear:hover { color: var(--ink); }
+
+  /* —— 索引列表：高信息密度 editorial rows —— */
+  .w-count {
+    font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase;
+    color: var(--ink-soft); padding: 14px 18px; border-bottom: 1px solid #111111;
+  }
+  .w-row {
+    display: grid; grid-template-columns: 76px 1.4fr 1fr auto; gap: 18px; align-items: baseline;
+    padding: var(--t-rowpad, 13px) 18px; border-bottom: 1px solid var(--hairline); cursor: pointer;
+  }
+  .w-row:hover { background: #f4f4f4; }
+  .w-row .r-code { font-family: Arial, sans-serif; font-size: 12px; color: var(--ink-soft); }
+  .w-row .r-name { font-size: var(--t-row, 15.5px); font-weight: 500; }
+  .w-row .r-author { font-size: 11px; color: var(--ink-soft); }
+  .w-row .r-theme { font-size: 10px; letter-spacing: 0.12em; color: var(--ink-soft); }
+
+  /* —— Detail Page：45% 图片 / 55% 信息 editorial grid —— */
+  .w-detail { display: grid; grid-template-columns: 45fr 55fr; align-items: start; }
+  .w-col-imgs { border-right: 1px solid #111111; padding: 26px 26px 44px; }
+  /* 无图片案例：隐藏左栏，信息栏通栏 */
+  .w-detail.noimg { grid-template-columns: 1fr; }
+  .w-detail.noimg .w-col-imgs { display: none; }
+
+  /* 图片浏览：固定比例容器，切换案例时尺寸稳定不跳动 */
+  .w-iview { border: 1px solid #111111; }
+  .w-iview img {
+    width: 100%; aspect-ratio: 4 / 3; object-fit: contain; display: block;
+    background: #fafafa; cursor: zoom-in;
+  }
+  .w-iview-bar {
+    display: flex; justify-content: space-between; align-items: baseline;
+    border-top: 1px solid #111111; padding: 8px 12px;
+    font-family: Arial, sans-serif; font-size: 12px;
+    letter-spacing: 0.12em; color: var(--ink-soft);
+  }
+  .w-iview-bar button {
+    background: none; border: none; cursor: pointer; font-family: inherit;
+    font-size: 14px; color: var(--ink); padding: 2px 10px;
+  }
+  .w-iview-bar button:hover { background: #111111; color: #ffffff; }
+
+  /* 信息字段：FIELD LABEL + 内容，空字段整块隐藏（JS 控制） */
+  .w-col-info { padding: 30px var(--t-pad, 20px) 70px; }
+  .w-f { border-top: 1px solid var(--hairline); padding: 14px 0 18px; }
+  .w-f:first-child { border-top: none; padding-top: 0; }
+  .w-f .k {
+    font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase;
+    color: var(--ink-soft); margin-bottom: 10px;
+  }
+  .w-code {
+    font-family: Arial, sans-serif; font-size: 12px;
+    letter-spacing: 0.16em; color: var(--ink);
+  }
+  .w-title { font-size: var(--t-title, 28.5px); font-weight: 600; line-height: var(--t-titlelh, 1.45); letter-spacing: 0.01em; }
+  .w-aline { font-size: var(--t-aline, 14px); line-height: 1.9; color: var(--ink); }
+
+  /* Metadata：大类标签为实黑，其余为描边，层级区分 */
+  .w-tags { display: flex; flex-wrap: wrap; }
+  .w-tags .t {
+    font-size: var(--t-tag, 14.5px); color: var(--ink); background: #ffffff;
+    border: 1px solid #111111;
+    padding: var(--t-tagpad, 4.5px) calc(var(--t-tagpad, 4.5px) * 2.75);
+    margin: -1px 0 0 -1px;
+  }
+  .w-tags .t.theme { background: #111111; color: #ffffff; }
+
+  /* CORE TITLE：详情页视觉权重最高的信息 */
+  .w-verb { font-size: var(--t-verb, 21px); font-weight: 600; line-height: 1.6; }
+  .w-desc { font-size: var(--t-body, 16px); line-height: var(--t-bodylh, 2.1); color: #2b2b2b; }
+  .w-desc p + p { margin-top: 1em; }
+  .w-src { font-size: 12px; line-height: 1.9; color: #3a3a3a; }
+  .w-src .orig { white-space: pre-wrap; }
+
+  /* RELATED LINKS：→ 链接行，新标签页打开 */
+  .w-rl a {
+    display: block; font-size: 12px; letter-spacing: 0.1em; color: var(--ink);
+    text-decoration: none; padding: 9px 0; border-top: 1px solid var(--hairline);
+  }
+  .w-rl a:hover { background: #111111; color: #ffffff; }
+
+  /* 底部：PREVIOUS / NEXT（基于当前筛选结果） */
+  .w-pagenav { display: flex; border-top: 1px solid #111111; }
+  .w-pagenav button {
+    flex: 1; display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+    font-family: var(--sans); font-size: 12px; letter-spacing: 0.14em;
+    color: var(--ink); background: none; border: none; cursor: pointer; text-align: left;
+    padding: 16px 18px;
+  }
+  .w-pagenav button + button { border-left: 1px solid #111111; }
+  .w-pagenav button:hover { background: #111111; color: #ffffff; }
+  .w-pagenav .dim { color: var(--ink-soft); }
+  .w-pagenav button:hover .dim { color: #ffffff; }
+
+  /* RELATED CASES：按 主题 / 动作 / 特质 / 机制 标签重合度推荐 */
+  .w-related { border-top: 1px solid #111111; }
+  .w-related .rel-k {
+    font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase;
+    color: var(--ink-soft); padding: 14px 18px; border-bottom: 1px solid #111111;
+  }
+
+  @media (max-width: 860px) {
+    .w-detail { grid-template-columns: 1fr; }
+    .w-col-imgs { border-right: none; }
+  }
+
+  /* ===== 图片放大 lightbox ===== */
+  #lightbox {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(255, 255, 255, 0.96);
+    display: flex; align-items: center; justify-content: center;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.25s var(--ease-out);
+    cursor: zoom-out;
+  }
+  #lightbox.show { opacity: 1; pointer-events: auto; }
+  #lightbox img { max-width: 92vw; max-height: 90vh; border: 1px solid var(--hairline); }
+
+  @media (max-width: 720px) {
+    header { padding: 20px 6vw; }
+    #progress { bottom: 24px; }
+    /* 移动端：底部向上滑出 */
+    #panel {
+      width: 100vw; height: 86vh; top: auto; bottom: 0;
+      border-left: none; border-top: 1px solid var(--hairline);
+      transform: translateY(102%);
+      transition: transform 0.4s var(--ease-out);
+    }
+    #panel.show { transform: translateY(0); }
+  }
+
+  /* ===== 主页 UI 语言覆写：Archivo 微型字 13/20 + 细线 ===== */
+
+  /* 顶部导航栏：白底 + 底部细线分隔；默认隐藏，悬停顶部滑入
+     （位移由 JS 逐帧驱动，不用 CSS transition，保证任何环境下顺滑） */
+  header {
+    background: #ffffff;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.2);
+    padding: 20px 28px;
+    align-items: baseline;
+    pointer-events: auto;
+    opacity: 1;
+    transform: translateY(-100%);
+  }
+  header .h-side { display: flex; align-items: baseline; gap: 20px; }
+  header .h-link {
+    font-weight: 400; font-size: 13px; line-height: 20px;
+    letter-spacing: -0.01em; color: #000000;
+    text-decoration: none; cursor: pointer;
+    transition: opacity 0.2s ease;
+  }
+  header .h-link:hover { opacity: 0.3; }
+  header .h-current { cursor: default; }
+  header .h-current:hover { opacity: 1; }
+  header .h-num, header .h-clock {
+    font-weight: 400; font-size: 13px; line-height: 20px;
+    letter-spacing: -0.01em; color: #000000;
+    font-variant-numeric: tabular-nums;
+  }
+  header .h-num i { font-style: normal; }
+  header .h-clock { color: rgba(0, 0, 0, 0.4); }
+
+  /* 底部进度：同款微型字 + 黑色进度 */
+  #progress .read {
+    font-weight: 400; font-size: 13px; line-height: 20px;
+    letter-spacing: -0.01em; color: rgba(0, 0, 0, 0.4); text-transform: none;
+  }
+  #progress .track { background: rgba(0, 0, 0, 0.2); }
+  #progress .fill { background: #000000; }
+
+  /* 侧边信息面板头部 */
+  #panel .p-cat {
+    font-weight: 400; font-size: 13px; line-height: 20px;
+    letter-spacing: -0.01em; text-transform: none;
+  }
+  #panel .p-close {
+    font-size: 13px; line-height: 20px; letter-spacing: -0.01em;
+    text-transform: none; color: #000000;
+    transition: opacity 0.2s ease;
+  }
+  #panel .p-close:hover { color: #000000; opacity: 0.3; }
+  #panel .p-topbar { border-bottom: 1px solid rgba(0, 0, 0, 0.2); }
+
+  /* 面色控制面板（JS 内联样式，!important 覆写为细线风格） */
+  #facePanel {
+    border: 1px solid rgba(0, 0, 0, 0.2) !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+  #facePanel > div:first-child {
+    font-weight: 400 !important;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.2) !important;
+  }
+  #facePanel button, #facePanel input[type="color"], #facePanel textarea {
+    border: 1px solid rgba(0, 0, 0, 0.2) !important;
+  }
+  #facePanel > div[style*="border-top"] {
+    border-top: 1px solid rgba(0, 0, 0, 0.2) !important;
+  }
+
+  /* 右下角「调整照片」按钮：细线描边、无投影（激活态仍由 JS 控制反色） */
+  #editToggle {
+    border: 1px solid rgba(0, 0, 0, 0.2) !important;
+    box-shadow: none !important;
+  }
+
+  /* ===== 档案页动效：更丝滑的进入 / 切换 / 悬停 ===== */
+
+  /* 整层滑入：更长行程 + 柔缓动 */
+  #work { transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1); }
+
+  /* 索引行：入场 stagger（延迟由 JS 内联写入），悬停时标题微移 */
+  @keyframes w-row-in {
+    from { opacity: 0; transform: translateY(14px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .w-row {
+    animation: w-row-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transition: background 0.25s ease;
+  }
+  .w-row .r-name { display: inline-block; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+  .w-row:hover .r-name { transform: translateX(6px); }
+
+  /* 索引 / 详情 / 翻页 / 相关推荐：display 切换时自动重播淡入上移 */
+  @keyframes w-in {
+    from { opacity: 0; transform: translateY(16px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  #wIndex, #wDetail, #wPagenav, #wRelated {
+    animation: w-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* 维度下拉面板 / 筛选 chips 区：出现时淡入下滑 */
+  @keyframes w-drop-in {
+    from { opacity: 0; transform: translateY(-8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .w-drop.show   { animation: w-drop-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .w-active.show { animation: w-drop-in 0.3s ease both; }
+
+  /* 所有按钮 / chip / 标签 / 链接：反白 hover 平滑过渡 */
+  .w-navrow button, .w-drop .d-tags button, .w-active .chip,
+  .w-tags .t, .w-pagenav button, .w-rl a, .w-iview-bar button {
+    transition: background 0.22s ease, color 0.22s ease;
+  }
+
+  /* 详情图片：切换时淡入（JS 配合控制 opacity） */
+  #wImg { transition: opacity 0.35s ease; }
+
+  /* ===== 档案页 UI：Central studio 先锋黑白 =====
+     1px 实黑细线 + 胶囊按钮 + grotesque 常规字重；
+     去等宽字体，全页统一 Archivo；页面边缘留 28px。 */
+
+  /* 去等宽字体，统一 grotesque */
+  #work .r-code, #work .cnt, #work .a-n,
+  #work .w-code, #work .w-iview-bar { font-family: var(--sans); }
+
+  /* 顶部导航行：字距收紧、字号统一、28px 边距对齐 */
+  #work .w-navrow button {
+    font-size: 14px; font-weight: 400; letter-spacing: -0.01em;
+    padding: 13px 28px;
+  }
+  #work .w-navrow button .cnt { font-size: 12px; color: rgba(0, 0, 0, 0.45); margin-left: 5px; }
+  #work .w-nav1 .w-back { font-size: 13px; letter-spacing: -0.01em; color: rgba(0, 0, 0, 0.55); }
+  /* MENU → 胶囊按钮（对应参考图的 Close） */
+  #work .w-nav1 .w-menu {
+    margin: 7px 16px 7px auto; padding: 3px 16px;
+    border: 1px solid #111111; border-radius: 999px;
+    font-size: 12px; letter-spacing: 0.06em;
+  }
+
+  /* 标签 / chips → 胶囊描边，选中实黑 */
+  #work .w-drop .d-tags button, #work .w-active .chip, #work .w-tags .t {
+    border-radius: 999px;
+    font-size: 13px; font-weight: 400; letter-spacing: -0.01em;
+    padding: 3px 14px; margin: 2px 6px 2px 0;
+  }
+
+  /* 小标签（FILTER / INDEX / 字段名）：小号大写、轻字距、灰黑 */
+  #work .w-drop .d-k, #work .w-active .a-k, #work .w-count,
+  #work .w-f .k, #work .w-related .rel-k {
+    font-size: 11px; font-weight: 400; letter-spacing: 0.1em;
+    text-transform: uppercase; color: rgba(0, 0, 0, 0.5);
+  }
+  #work .w-active .a-n { font-size: 12px; letter-spacing: 0.04em; color: rgba(0, 0, 0, 0.55); }
+  #work .w-active .clear { font-size: 12px; letter-spacing: 0.02em; }
+
+  /* 区块边距：文字离页面边缘 28px */
+  #work .w-drop { padding: 10px 28px 16px; }
+  #work .w-active { padding: 8px 28px; }
+  #work .w-count { padding: 12px 28px; }
+  #work .w-related .rel-k { padding: 12px 28px; }
+
+  /* 索引行：名称 15px 中黑，其余 13px 灰黑（参考图的名字+身份排版） */
+  #work .w-row { padding: 10px 28px; gap: 16px; }
+  #work .w-row .r-code { font-size: 13px; letter-spacing: 0; color: rgba(0, 0, 0, 0.45); }
+  #work .w-row .r-name { font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
+  #work .w-row .r-author { font-size: 13px; color: rgba(0, 0, 0, 0.55); }
+  #work .w-row .r-theme { font-size: 12px; letter-spacing: 0; color: rgba(0, 0, 0, 0.45); }
+
+  /* 详情页排版 */
+  #work .w-code { font-size: 13px; letter-spacing: 0.02em; color: rgba(0, 0, 0, 0.55); }
+  #work .w-title { font-size: 30px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.25; }
+  #work .w-aline { font-size: 14px; line-height: 1.7; }
+  #work .w-verb { font-size: 20px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.5; }
+  #work .w-desc { font-size: 15px; line-height: 1.8; color: #111111; }
+  #work .w-src { font-size: 13px; line-height: 1.8; }
+  #work .w-col-info { padding: 30px 28px 70px; }
+  #work .w-col-imgs { padding: 26px 28px 44px; }
+
+  /* 图片浏览条：计数常规字，箭头 → 小胶囊 */
+  #work .w-iview-bar { font-size: 12px; letter-spacing: 0.04em; }
+  #work .w-iview-bar button {
+    font-size: 13px; border: 1px solid #111111; border-radius: 999px; padding: 1px 12px;
+  }
+
+  /* 外部链接 → 胶囊（参考图的 Insta / Be） */
+  #work .w-rl a {
+    display: inline-block; border: 1px solid #111111; border-radius: 999px;
+    padding: 3px 14px; margin: 0 6px 6px 0;
+    font-size: 13px; letter-spacing: -0.01em;
+  }
+
+  /* 上一案 / 下一案：字距收紧、28px 边距 */
+  #work .w-pagenav button { font-size: 13px; letter-spacing: -0.01em; padding: 15px 28px; }
+
+  /* 侧边信息面板的 Close → 胶囊（对应参考图右上角 Close） */
+  #panel .p-close {
+    border: 1px solid #111111; border-radius: 999px;
+    padding: 2px 14px; background: #ffffff;
+    font-size: 12px; letter-spacing: -0.01em;
+  }
+
+  /* 档案层打开时，隐藏 3D 场景的浮层控件（面色面板 / 调整照片按钮） */
+  body.work-open #facePanel, body.work-open #editToggle { display: none; }
+
+  /* ===== Central 风格推广：侧边信息面板 / 开场遮罩 / 大图 ===== */
+
+  /* 侧边信息面板：实黑细线 + 中黑标题 + 胶囊按钮 */
+  #panel { border-left: 1px solid #111111; }
+  #panel .p-topbar { border-bottom: 1px solid #111111; }
+  #panel .p-cat { font-size: 14px; font-weight: 500; letter-spacing: -0.01em; color: #111111; }
+  #panel .p-img { border: 1px solid #111111; }
+  #panel .p-imgcap { font-size: 11px; letter-spacing: 0.02em; color: rgba(0, 0, 0, 0.5); }
+  #panel .p-title { font-size: 24px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.25; }
+  #panel .p-meta .k {
+    font-size: 11px; font-weight: 400; letter-spacing: 0.1em;
+    color: rgba(0, 0, 0, 0.5);
+  }
+  #panel .p-meta .v { font-size: 14px; color: #111111; }
+  /* 查看详细解释 → 胶囊按钮（参考图 Info / Intern） */
+  #panel .p-more {
+    margin-top: 26px; padding: 3px 14px;
+    border: 1px solid #111111; border-radius: 999px;
+    font-size: 13px; font-weight: 400; letter-spacing: -0.01em;
+    transition: background 0.22s ease, color 0.22s ease;
+  }
+  #panel .p-more:hover {
+    background: #111111; color: #ffffff;
+    border-bottom-color: #111111; transform: none;
+  }
+
+  /* 开场遮罩：收紧字距的 grotesque 大标题 */
+  #intro .kicker { font-size: 11px; font-weight: 400; letter-spacing: 0.1em; color: rgba(0, 0, 0, 0.5); }
+  #intro h1 { font-weight: 500; letter-spacing: -0.02em; text-indent: 0; }
+  #intro .en { font-style: normal; font-weight: 400; letter-spacing: -0.01em; color: rgba(0, 0, 0, 0.5); }
+  #intro .rule { background: #111111; }
+  #intro .hint { font-size: 12px; font-weight: 400; letter-spacing: 0.1em; }
+
+  /* 大图查看：细黑线 */
+  #lightbox img { border: 1px solid #111111; }
+
+  /* ===== 导航栏胶囊化：字大一点、粗一点，长度随内容 ===== */
+  header { padding: 15px 28px; }              /* 胶囊增高，上下留白相应收拢 */
+  header .h-side { align-items: center; }
+  header .h-link {
+    display: inline-block;
+    border: 1px solid #111111; border-radius: 999px;
+    padding: 4px 16px;
+    font-size: 15px; font-weight: 500; line-height: 20px;
+    transition: background 0.22s ease, color 0.22s ease;
+  }
+  header .h-link:hover { background: #111111; color: #ffffff; opacity: 1; }
+  header .h-current { background: #111111; color: #ffffff; cursor: default; }
+  header .h-current:hover { background: #111111; color: #ffffff; }
+
+  /* ===== 拿下照片 · 背面信息卡：粗野主义排版（参考 Central studio /about） ===== */
+  #peelCard .pc-back {
+    border: 1px solid #111111; padding: 0;
+    box-shadow: none; background: #ffffff;
+  }
+  /* 头部行：分类标签靠左 + Close 胶囊靠右，下方一条黑细线 */
+  #peelCard .pc-head {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 14px; border-bottom: 1px solid #111111;
+  }
+  #peelCard .pc-cat {
+    font-size: 12px; font-weight: 400; letter-spacing: 0.02em;
+    color: #111111; text-transform: none;
+    padding: 0; margin: 0; border-bottom: none;
+  }
+  #peelCard .pc-close,
+  #peelCard .pc-more {
+    display: inline-block; cursor: pointer;
+    border: 1px solid #111111; border-radius: 999px;
+    padding: 1px 12px; font-size: 12px; letter-spacing: -0.01em;
+    color: #111111; background: #ffffff; user-select: none;
+    transition: background 0.22s ease, color 0.22s ease;
+  }
+  #peelCard .pc-close:hover,
+  #peelCard .pc-more:hover { background: #111111; color: #ffffff; }
+  #peelCard .pc-body { padding: 14px 14px 12px; }
+  #peelCard .pc-title {
+    font-family: var(--sans); font-size: 17px; font-weight: 500;
+    letter-spacing: -0.01em; line-height: 1.35; margin-bottom: 12px;
+    color: #111111;
+  }
+  #peelCard .pc-meta .k { font-size: 10px; letter-spacing: 0.1em; color: rgba(0, 0, 0, 0.5); }
+  #peelCard .pc-meta .v { font-size: 13px; margin: 2px 0 10px; color: #111111; }
+  /* 查看详细解释 → 胶囊按钮（参考图 Info / Intern） */
+  #peelCard .pc-more { margin-top: 6px; border-bottom: 1px solid #111111; }
+  #peelCard .pc-hint { margin-top: 12px; font-size: 10px; letter-spacing: 0.08em; color: rgba(0, 0, 0, 0.45); }
+
+  /* ===== 导航同步主页：大图标（3×3 格）+ 悬停才出现的文字提示条 ===== */
+  header {
+    background: transparent;
+    border-bottom: none;
+    padding: 0;
+    align-items: flex-start;
+  }
+  header .h-side { flex-direction: column; align-items: flex-start; gap: 0; }
+  header .h-side.h-right { align-items: flex-end; }
+  header .h-link, header .h-num, header .h-clock {
+    display: inline-block;
+    background: #ffffff;
+    border: 1px solid #111111;
+    border-radius: 0;
+    padding: 5px 10px;
+    margin-top: -1px;
+    font-size: 15px; line-height: 20px; color: #000000;
+  }
+  header .h-side > :first-child { margin-top: 0; }
+  header .h-link { font-weight: 500; }
+  header .h-link:hover { background: #111111; color: #ffffff; opacity: 1; }
+  header .h-current { background: #111111; color: #ffffff; cursor: default; }
+  header .h-current:hover { background: #111111; color: #ffffff; }
+  header .h-num, header .h-clock { font-weight: 400; }
+
+  /* 形变图标 = 返回按钮（立方体 → 斜面片）：占 3×3 格，无白底黑框 */
+  header .h-morph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin-top: 0;
+    cursor: pointer;
+  }
+  header .h-morph canvas { display: block; }
+  /* 文字提示：默认收在画面左缘外，悬停左侧图标时从左边向右依次滑出，离开收回 */
+  header .h-tip {
+    transform: translateX(-115%);
+    opacity: 0;
+    transition:
+      transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.3s ease,
+      background 0.22s ease,
+      color 0.22s ease;
+  }
+  header .h-left:hover .h-tip,
+  header .h-left:focus-within .h-tip {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  header .h-left .h-tip:nth-child(2) { transition-delay: 0s; }
+  header .h-left .h-tip:nth-child(3) { transition-delay: 0.1s; }
+  header .h-tip-go { cursor: pointer; }
+
+  /* ===== 档案页：复刻 homesandstudios.art 版式 =====
+     左 = INDEX 白底列表（56vw，sticky 圆点 header）；中 = 绿条（50px，竖排字）；
+     右 = EXPLORE 黑底错落画廊；点条目 → 黑底详情覆盖层（600ms 淡入） */
+  #work { display: block; overflow: hidden; background: #ffffff; }
+  /* 布局底色为黑：绿条右缘的渐变羽化落在黑色上，而非白底 */
+  #work .hs-layout { display: flex; height: 100%; background: #000000; }
+
+  /* 顶栏：高 1 格，无内距，方块贴边缘（同主页「关于」规范） */
+  #work .hs-header {
+    position: sticky; top: 0; z-index: 110; flex: none;
+    display: flex; justify-content: space-between; align-items: stretch;
+    height: var(--grid-cell, 32px); padding: 0;
+    background: #ffffff; border-bottom: 1.3px solid #111111;
+  }
+  #work .hs-item {
+    display: inline-flex; align-items: center; justify-content: center;
+    box-sizing: border-box; width: calc(var(--grid-cell, 32px) * 4);
+    font-family: var(--sans); font-size: 15px; font-weight: 500; line-height: 1;
+    color: #111111; background: #ffffff; border: 1px solid #111111;
+    margin-left: -1px; user-select: none; white-space: nowrap;
+  }
+  #work .hs-item:last-child { margin-right: 0; }
+  #work .hs-item.w5 { width: calc(var(--grid-cell, 32px) * 5); }
+  #work .hs-item.on { background: #111111; color: #ffffff; }
+  #work .hs-item.go { cursor: pointer; transition: background 0.22s ease, color 0.22s ease; }
+  #work .hs-item.go:hover { background: #111111; color: #ffffff; }
+  /* 黑底顶栏（EXPLORE / 详情）：反白方块 */
+  #work .hs-header.dark { background: #000000; border-bottom-color: #ffffff; }
+  #work .hs-header.dark .hs-item { background: #000000; color: #ffffff; border-color: #ffffff; }
+  #work .hs-header.dark .hs-item.on { background: #ffffff; color: #000000; }
+  #work .hs-header.dark .hs-item.go:hover { background: #ffffff; color: #000000; }
+  /* EXPLORE 顶栏只剩「关于 About」时靠右 */
+  #work .hs-header .hs-item:only-child { margin-left: auto; }
+
+  /* 左栏顶栏右排（左上位置让给形变图标导航） */
+  #work .hs-header.hm { justify-content: flex-end; }
+
+  /* 索引页左上角：形变图标导航（与滚动楼梯主页同款，词条左右滑出） */
+  #work .hs-morphnav {
+    position: absolute; top: 0; left: 0; z-index: 150;
+    display: flex; flex-direction: column; align-items: flex-start;
+    padding-bottom: calc(var(--grid-cell, 32px) * 0.75);
+    padding-right: calc(var(--grid-cell, 32px) * 0.75);
+  }
+  /* 背后垫一块边缘渐变的白块，与下方案例条目区分；随图标一起显隐 */
+  #work .hs-morphnav::before {
+    content: ""; position: absolute; inset: 0; z-index: -1;
+    background: #ffffff;
+    opacity: 0; transition: opacity 0.35s ease;
+    -webkit-mask-image:
+      linear-gradient(to right, #000 55%, transparent 100%),
+      linear-gradient(to bottom, #000 55%, transparent 100%);
+    -webkit-mask-composite: source-in;
+    mask-image:
+      linear-gradient(to right, #000 55%, transparent 100%),
+      linear-gradient(to bottom, #000 55%, transparent 100%);
+    mask-composite: intersect;
+  }
+  /* 图标：默认向上收起隐藏，鼠标进入左上角区域才落下出现，移开向上消失 */
+  #work .hs-morphnav .nm-icon {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: calc(var(--grid-cell, 32px) * 3); height: calc(var(--grid-cell, 32px) * 3);
+    cursor: pointer; background: transparent; border: none;
+    transform: translateY(-110%); opacity: 0;
+    transition:
+      transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.3s ease;
+  }
+  #work .hs-morphnav:hover .nm-icon,
+  #work .hs-morphnav:focus-within .nm-icon { transform: translateY(0); opacity: 1; }
+  #work .hs-morphnav:hover::before,
+  #work .hs-morphnav:focus-within::before { opacity: 1; }
+  #work .hs-morphnav .nm-icon canvas { display: block; width: 100%; height: 100%; }
+  /* 文字提示：默认收在画面左缘外，悬停时从左向右依次滑出；每条精确 1 格高 */
+  #work .hs-morphnav .nm-tip {
+    display: inline-flex; align-items: center; box-sizing: border-box;
+    height: var(--grid-cell, 32px); margin-top: -1px; padding: 5px 10px;
+    font-family: var(--sans); font-size: 15px; font-weight: 500; line-height: 20px;
+    color: #000000; background: #ffffff; border: 1px solid #111111;
+    white-space: nowrap; user-select: none; cursor: pointer; text-decoration: none;
+    transform: translateX(-115%); opacity: 0;
+    transition:
+      transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.3s ease,
+      background 0.22s ease,
+      color 0.22s ease;
+  }
+  #work .hs-morphnav:hover .nm-tip,
+  #work .hs-morphnav:focus-within .nm-tip { transform: translateX(0); opacity: 1; }
+  #work .hs-morphnav .nm-tip:nth-child(2) { transition-delay: 0.1s; }
+  #work .hs-morphnav .nm-tip:nth-child(3) { transition-delay: 0.2s; }
+  #work .hs-morphnav .nm-tip:hover { background: #111111; color: #ffffff; }
+
+  /* 左：INDEX 白底列表栏 */
+  #work .hs-nav {
+    flex: none; width: 56vw; height: 100%;
+    overflow-y: auto; background: #ffffff;
+    display: flex; flex-direction: column;
+  }
+
+  /* 筛选面板：点「筛选 Filter」向下展开，胶囊标签组（同 hs 粗野主义规范） */
+  #work .hs-filter {
+    flex: none; overflow: hidden; max-height: 0; opacity: 0;
+    transition: max-height 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease;
+    background: #ffffff; border-bottom: 0 solid #111111;
+  }
+  #work .hs-filter.open { max-height: 25vh; opacity: 1; border-bottom-width: 1.3px; overflow-y: auto; }
+  #work .hs-filter .f-inner { padding: calc(var(--grid-cell, 32px) / 3); }
+  #work .hs-filter .f-group { margin-bottom: calc(var(--grid-cell, 32px) / 4); }
+  #work .hs-filter .f-group:last-of-type { margin-bottom: 0; }
+  #work .hs-filter .f-label {
+    font-family: var(--sans); font-size: 12px; font-weight: 500; letter-spacing: 0.14em;
+    text-transform: uppercase; color: #111111; margin-bottom: 6px;
+  }
+  #work .hs-filter .f-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+  #work .hs-filter .f-cap {
+    font-family: var(--sans); font-size: 13px; font-weight: 500; line-height: 1;
+    padding: 6px 13px; border: 1px solid #111111; border-radius: 999px;
+    background: #ffffff; color: #111111; cursor: pointer; user-select: none; white-space: nowrap;
+    opacity: 0; transform: translateY(8px);
+    transition: opacity 0.35s ease var(--d, 0s), transform 0.35s cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0s),
+                background 0.18s ease, color 0.18s ease;
+  }
+  #work .hs-filter.open .f-cap { opacity: 1; transform: translateY(0); }
+  #work .hs-filter .f-cap:hover, #work .hs-filter .f-cap.on { background: #111111; color: #ffffff; }
+  /* 主标签（主要二分）胶囊更大一号 */
+  #work .hs-filter .f-cap.main { font-size: 15px; padding: 8px 17px; border-width: 1.3px; }
+  /* 主要二分与其他分类之间的分割线 */
+  #work .hs-filter .f-div {
+    height: 0; border-top: 1px solid #111111;
+    margin: 0 0 calc(var(--grid-cell, 32px) / 4);
+  }
+  #work .hs-filter .f-foot {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-top: calc(var(--grid-cell, 32px) / 4); padding-top: 10px; border-top: 1px solid #111111;
+    font-family: var(--sans); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: #111111;
+  }
+  #work .hs-filter .f-clear {
+    font-family: var(--sans); font-size: 12px; cursor: pointer;
+    border: 1px solid #111111; border-radius: 999px; padding: 6px 14px; background: #ffffff; color: #111111;
+    transition: background 0.18s ease, color 0.18s ease;
+  }
+  #work .hs-filter .f-clear:hover { background: #111111; color: #ffffff; }
+
+  #work .hs-list { flex: 1; }
+  #work .hs-row {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 24px; padding: 16px 20px;
+    border-bottom: 1.3px solid #111111;
+    cursor: pointer; transition: opacity 0.3s;
+    animation: w-row-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  #work .hs-row:hover { opacity: 0.6; }
+  #work .hs-row .t {
+    font-family: var(--sans); font-weight: 100; font-size: 23px; line-height: 1.4;
+    text-transform: uppercase; color: #111111;
+    display: flex; align-items: center; min-width: 0;
+  }
+  #work .hs-row .t .arr { flex: none; width: 32px; margin-right: 20px; opacity: 0; }
+  #work .hs-row.sel .t .arr { opacity: 1; }
+  #work .hs-row .loc {
+    flex: none; font-family: var(--sans); font-size: 12px; line-height: 1.17;
+    color: #111111; text-align: right; padding-top: 7px; white-space: nowrap;
+  }
+  @media (max-width: 1312px) {
+    #work .hs-row { flex-wrap: wrap; }
+    #work .hs-row .t { flex-basis: 100%; font-size: 16px; margin-bottom: 12px; }
+    #work .hs-row .loc { text-align: left; padding-top: 0; }
+  }
+
+  /* 中：绿条（宽 1 格贴格线，竖排字，纯展示不可点） */
+  #work .hs-bar {
+    flex: none; width: var(--grid-cell, 32px); background: #8ff766;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #work .hs-bar span {
+    transform: rotate(90deg); white-space: nowrap;
+    font-family: var(--sans); font-size: 15px; letter-spacing: 0.22em;
+    text-transform: uppercase; color: #111111;
+  }
+
+  /* ——— 返回主页镜像转场：条目逐条向右收进绿条，黑栏右撤，绿条消隐 ——— */
+  #work.work-exit { pointer-events: none; }
+  #work.work-exit .hs-main {
+    transform: translateX(102%);
+    transition: transform 0.7s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  #work.work-exit .hs-bar {
+    position: relative; z-index: 3; /* 条目从绿条下面穿过 */
+    transform-origin: left center;
+    transform: scaleX(0); opacity: 0;
+    transition: transform 0.35s ease 0.6s, opacity 0.3s ease 0.6s;
+  }
+  #work.work-exit .hs-header,
+  #work.work-exit .hs-filter,
+  #work.work-exit .hs-morphnav {
+    opacity: 0; transition: opacity 0.25s ease;
+  }
+  #work.work-exit .hs-row {
+    animation: none; /* 停掉入场动画的 both 填充，否则盖住退出位移 */
+    transform: translateX(calc(56vw + var(--grid-cell, 32px) * 2));
+    opacity: 0;
+    transition:
+      transform 0.55s cubic-bezier(0.5, 0, 0.75, 0.4) var(--xd, 0s),
+      opacity 0.4s ease var(--xd, 0s);
+  }
+
+  /* 右：EXPLORE 黑底错落画廊 */
+  #work .hs-main {
+    flex: 1; min-width: 0; height: 100%;
+    overflow-y: auto; background: #000000; color: #ffffff;
+    display: flex; flex-direction: column;
+  }
+  #work .hs-header.dark { background: #000000; }
+  #work .hs-gallery { margin: 0 20px; flex: 1; }
+  #work .hs-gal { display: block; width: 52%; margin: 12px 0 170px; cursor: pointer; }
+  #work .hs-gal:nth-child(even) { margin-left: auto; margin-top: 60px; }
+  #work .hs-gal:nth-child(3) { width: 45%; }
+  #work .hs-gal:nth-child(4) { width: 58%; margin-right: 60px; }
+  #work .hs-gal:nth-child(5) { margin-left: 30px; }
+  #work .hs-gal .im { width: 100%; overflow: hidden; }
+  #work .hs-gal img { width: 100%; display: block; }
+  #work .hs-gal figcaption {
+    font-family: var(--sans); font-size: 14px; line-height: 1.62; color: #ffffff;
+    text-transform: uppercase; padding-top: 6px;
+    opacity: 0; transition: opacity 0.3s;
+  }
+  #work .hs-gal:hover figcaption { opacity: 1; }
+  #work .hs-gal .court {
+    font-family: var(--sans); font-size: 10px; line-height: 1.5;
+    color: rgba(255, 255, 255, 0.6); letter-spacing: 0.13px;
+  }
+  #work .hs-gal .court b { color: #8ff766; font-weight: 400; }
+
+  /* 详情覆盖层：只盖住右侧 EXPLORE 区域（左列表与绿条保持可见），600ms 淡入 */
+  #work .hs-detail {
+    position: absolute; top: 0; right: 0; bottom: 0; left: 57%; z-index: 200;
+    background: #000000; color: #ffffff;
+    overflow-y: auto; opacity: 0; pointer-events: none;
+    transition: opacity 0.6s ease;
+  }
+  #work .hs-detail.show { opacity: 1; pointer-events: auto; }
+  #work .hsd-sec1 { padding: 14px 20px 30px; }
+  #work .hsd-title {
+    margin: 0; font-family: var(--sans); font-weight: 400;
+    font-size: 48px; line-height: 1.3; text-transform: uppercase; color: #ffffff;
+  }
+  #work .hsd-loc {
+    margin-top: 6px; font-family: var(--sans); font-size: 12px;
+    line-height: 1.17; letter-spacing: 0.13px; color: rgba(255, 255, 255, 0.65);
+    text-transform: uppercase;
+  }
+  #work .hsd-desc {
+    max-width: 70%; margin-top: 30px;
+    font-family: var(--sans); font-size: 14px; line-height: 1.62; color: #ffffff;
+  }
+  #work .hsd-desc p { margin: 0 0 1em; }
+  /* 图片轮播：grid rail 平移，左右半区点击切换，底部 01 / NN */
+  #work .hsd-car { position: relative; margin: 30px 20px; }
+  #work .hsd-car-win { overflow: hidden; position: relative; }
+  #work .hsd-rail {
+    display: flex; position: relative;
+    transition: transform 0.5s cubic-bezier(0.2, 1, 0.3, 1);
+  }
+  #work .hsd-slide { flex: none; width: 100%; }
+  #work .hsd-slide img {
+    width: 100%; max-height: 62vh; object-fit: contain; display: block;
+    cursor: pointer;
+  }
+  #work .hsd-zone { position: absolute; top: 0; bottom: 24px; width: 50%; cursor: pointer; }
+  #work .hsd-zone.l { left: 0; }
+  #work .hsd-zone.r { right: 0; }
+  #work .hsd-nav {
+    display: flex; justify-content: flex-end; padding: 12px 0;
+    font-family: var(--sans); font-size: 12px; color: #ffffff;
+  }
+  #work .hsd-nav .slash { padding: 0 4px; }
+  /* 项目信息：• 大圆点列表 */
+  #work .hsd-list { list-style: none; margin: 30px 20px; padding: 0; }
+  #work .hsd-list li {
+    display: flex; font-family: var(--sans); font-size: 14px;
+    line-height: 1.62; color: #ffffff; white-space: pre-wrap;
+  }
+  #work .hsd-list li::before {
+    content: "•"; font-size: 24px; line-height: 20px;
+    padding-right: 20px; display: inline-block; vertical-align: middle;
+  }
+  #work .hsd-list li + li { margin-top: 10px; }
+  /* 链接与原文 */
+  #work .hsd-links { margin: 30px 20px; }
+  #work .hsd-links a {
+    display: inline-block; margin-right: 18px;
+    font-family: var(--sans); font-size: 14px; color: #ffffff;
+    text-decoration: underline; text-underline-offset: 3px;
+  }
+  #work .hsd-links a:hover { color: #8ff766; }
+  #work .hsd-src {
+    margin: 30px 20px 60px; max-width: 70%;
+    font-family: var(--sans); font-size: 12px; line-height: 1.62;
+    color: rgba(255, 255, 255, 0.65); white-space: pre-wrap;
+  }
+  #work .hsd-k {
+    margin: 30px 20px 6px; font-family: var(--sans); font-size: 10px;
+    letter-spacing: 0.2em; color: #8ff766; text-transform: uppercase;
+  }
+</style>
+</head>
+<body>
+
+<!-- 直达档案页（?work=1）首屏遮盖：与主页转场终态一致（左白栏 + 绿条 + 右黑栏），
+     盖住页面加载期的白闪与空内容，档案渲染完成后淡出移除 -->
+<div id="bootCover" style="display:none; position:fixed; inset:0; z-index:9999; pointer-events:none;"></div>
+<script>
+(function () {
+  if (!new URLSearchParams(location.search).get("work")) return;
+  var cov = document.getElementById("bootCover");
+  var cell = window.innerWidth / Math.max(1, Math.round(window.innerWidth / 32));
+  var bandW = cell;
+  cov.style.display = "block";
+  cov.innerHTML =
+    '<div style="position:absolute;top:0;bottom:0;left:0;width:56vw;background:' +
+    'repeating-linear-gradient(to bottom,transparent 0,transparent ' + (cell * 2 - 1.3) + 'px,rgba(17,17,17,.9) ' + (cell * 2 - 1.3) + 'px,rgba(17,17,17,.9) ' + cell * 2 + 'px),#ffffff"></div>' +
+    '<div style="position:absolute;top:0;bottom:0;left:56vw;width:' + bandW + 'px;background:#8ff766"></div>' +
+    '<div style="position:absolute;top:0;bottom:0;left:calc(56vw + ' + bandW + 'px);right:0;background:#000000"></div>';
+})();
+</script>
+
+<canvas id="stage"></canvas>
+<div class="vignette"></div>
+<div class="grain"></div>
+
+<header>
+  <div class="h-side h-left">
+    <span class="h-morph" id="navBack" title="返回滚动楼梯" role="button" aria-label="返回滚动楼梯"><canvas id="morphCanvas"></canvas></span>
+    <span class="h-link h-current h-tip">立体楼梯 3D</span>
+    <span class="h-link h-tip h-tip-go" id="navBackTip" role="button" tabindex="0">滚动楼梯 Stair</span>
+  </div>
+  <div class="h-side h-right">
+    <span class="h-num" id="floorNo"><i>A</i> 影视</span>
+    <span class="h-clock" id="navClock"></span>
+    <span class="h-link">关于 About</span>
+  </div>
+</header>
+
+<div id="progress">
+  <div class="read" id="readout">ASCENT — 000</div>
+  <div class="track"><div class="fill" id="fill"></div></div>
+</div>
+
+<div id="scrim"></div>
+
+<!-- 侧边信息面板：墙面作品标签 -->
+<div id="panel">
+  <div class="p-topbar">
+    <span class="p-cat" id="pCat"></span>
+    <button class="p-close" id="pClose">× Close</button>
+  </div>
+  <img class="p-img" id="pImg" alt="" style="display:none">
+  <div class="p-imgcap" id="pImgCap" style="display:none"></div>
+  <div class="p-title" id="pTitle"></div>
+  <div class="p-meta" id="pMeta"></div>
+  <a class="p-more" id="pMore">查看详细解释 →</a>
+</div>
+
+<!-- 全屏研究档案页：复刻 homesandstudios.art —— 左 INDEX 白列表 / 中绿条 / 右 EXPLORE 黑画廊 -->
+<div id="work">
+  <!-- 左上角形变图标导航：与滚动楼梯主页同款（3×3 格图标，悬停滑出文字提示） -->
+  <div class="hs-morphnav" id="wMorphNav">
+    <span class="nm-icon" id="wMorphIcon" role="button" aria-label="导航"><canvas id="wMorphCanvas"></canvas></span>
+    <a class="nm-tip" data-frame="0" href="/">滚动楼梯 Stair</a>
+    <span class="nm-tip" data-frame="58" id="wMorph3d" role="button" tabindex="0">立体楼梯 3D</span>
+  </div>
+  <div class="hs-layout">
+    <!-- 左：INDEX -->
+    <div class="hs-nav" id="wIndex">
+      <div class="hs-header hm">
+        <span class="hs-item go w5" id="wFilterBtn" role="button" tabindex="0">筛选 Filter</span>
+        <span class="hs-item go w5" id="wHomeLink" role="button" tabindex="0">楼梯间 Stairwell</span>
+      </div>
+      <div class="hs-filter" id="wFilter"></div>
+      <div class="hs-list" id="wList"></div>
+    </div>
+    <!-- 中：绿条（竖排显示当前选中二分的英文名，纯展示不可点） -->
+    <div class="hs-bar" id="wBar"><span>Stairs Archive</span></div>
+    <!-- 右：EXPLORE 黑画廊 -->
+    <div class="hs-main" id="wMain">
+      <div class="hs-header dark">
+        <span class="hs-item">关于 About</span>
+      </div>
+      <div class="hs-gallery" id="wGallery"></div>
+    </div>
+  </div>
+
+  <!-- 详情覆盖层：点条目后整页黑底淡入 -->
+  <div class="hs-detail" id="hsDetail">
+    <div class="hs-header dark">
+      <span class="hs-item go" id="hsdBack" role="button" tabindex="0">Explore</span>
+      <span class="hs-item go" id="hsdClose" role="button" tabindex="0">Close ×</span>
+    </div>
+    <div id="hsdBody"></div>
+  </div>
+
+  <!-- 隐藏：原筛选逻辑 DOM 保留（筛选状态恒为全部） -->
+  <div style="display:none">
+    <nav id="wThemes"></nav><div id="wDims"></div><div id="wDrop"></div><div id="wActive"></div>
+    <div id="wCount"></div>
+    <button id="wBack"></button><button id="wMenu"></button>
+  </div>
+</div>
+
+<div id="lightbox"><img id="lbImg" alt=""></div>
+
+<div id="intro">
+  <div class="kicker">Transition · Ascent · Light</div>
+  <h1>楼 梯 间</h1>
+  <div class="en">the space between floors, the pause between lives</div>
+  <div class="rule"></div>
+  <div class="hint">滚动上楼 · 拖动环顾 ↓</div>
+</div>
+
+<script>
+/* 直达档案页（?work=1）时：跳过整个 3D 场景初始化与案例图片预载，
+   首屏只剩档案层（列表/画廊/筛选），加载从 ~3s 降到即时。
+   3D 段落里的函数/常量在该模式下不定义，档案层代码不依赖它们。 */
+const WORK_ONLY = new URLSearchParams(location.search).has("work");
+if (!WORK_ONLY) {
+  document.write('<script src="scene.js"><\/script>');
+}
+</script>
+
+<script>
+/* ============================================================
+   策展内容：155 个案例（源自《楼梯间调研 9.14 五个维度（形、迷、社、阶、心）》）
+   每层 = 一个系列：F1=A 影视 / F2=B 建筑与空间 / F3=C 视觉艺术 / F4=D 文学与戏剧
+   （数据层：WORK_ONLY 模式下同样需要，保持在条件块之外）
+============================================================ */
+const CASES = [{"code":"A-01","series":"A","name":"《波将金号战车》敖德萨阶梯 / 战舰波将金号 敖德萨阶梯 (Battleship Potemkin)","author":"谢尔盖·爱森斯坦｜类型：电影｜国家/地区：苏联","year":"1925年","media":"电影","cat":"影视","acts":["down","stay"],"actsRaw":["下降","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；可见性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"逃亡与滚落，蒙太奇拉长的时间受难场域","desc":"《战舰波将金号》（The Battleship Potemkin, 1925）中的“敖德萨阶梯”（Odessa Steps）是电影史上最著名、最具里程碑意义的经典片段之一。 该片段由苏联导演谢尔盖·爱森斯坦（Sergei Eisenstein）执导，完美实践了他的“蒙太奇理论”（Montage Theory），对后世的电影剪辑和叙事手法产生了极其深远的影响。台阶的断续性与重力的方向性，为蒙太奇提供了最完美的节奏点，是灾难的不可逆演进。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/a-01-img1-battleship-potemkin-1.webp","楼梯间图片-webp格式/a-01-img2-battleship-potemkin-2.webp","楼梯间图片-webp格式/a-01-img3-battleship-potemkin-3.webp"]},{"code":"A-02","series":"A","name":"《小丑 Joker》狂欢台阶","author":"托德·菲利普斯","year":"2019年","media":"变型","cat":"影视","acts":["up","down","thru"],"actsRaw":["上升","下降","穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"从压迫性向上攀爬转变为释放疯狂的向下舞蹈","desc":"电影《小丑》中的“小丑台阶”作为一个典型的城市边缘过渡空间，将楼梯间转化为人格蜕变与狂欢解构的垂直剧场：它颠覆了传统垂直原型中“向上代表拯救、向下代表坠落”的隐喻，通过前半段“向上攀登”的压抑苦行与后半段“顺阶下舞”的狂欢释放形成鲜明对比，将顺应重力的下行过程重构为抛弃社会伪装、主动跳入疯狂与混沌的解脱舞蹈。","dim":"","sub":"","link":"https://www.youtube.com/watch?v=JeyVU4nMWCg","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-02-img1-joker-dance.webp","楼梯间图片-webp格式/a-02-extra-joker-bronx-stairs.webp"]},{"code":"A-03","series":"A","name":"洛奇 (Rocky)","author":"约翰·G·阿维尔森｜类型：电影｜国家/地区：美国","year":"1976","media":"电影","cat":"影视","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性；可见性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"费城美术馆台阶上的登顶奔跑把楼梯变成奋斗、疲惫与胜利的经典情绪语法。","desc":"洛奇阶梯（英语：Rocky Steps），美国费城艺术博物馆前的72级阶梯，为1976年的电影《洛奇》中洛奇（史泰龙 饰）在出赛前跑到梯级顶振臂高呼的场景，此举经常被游客所仿效，意味着弱者遇到挑战时必胜的决心。从最初爬不上去的挫败，到最终冲顶挥拳，台阶成为了自我超越的度量衡。楼梯间被用作“平民奋斗的里程碑”。高耸的台阶是平民生活困境的具象化，登顶这一动作则成为了征服生活的终极象征。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-03-img1-philadelphia-museum-steps.webp","楼梯间图片-webp格式/a-03-img2-rocky-statue.webp"]},{"code":"A-04","series":"A","name":"《第三人》维也纳下水道阶梯 (The Third Man)","author":"卡罗尔·里德｜类型：电影｜国家/地区：英国","year":"1949","media":"电影","cat":"影视","acts":["down"],"actsRaw":["下降"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"社会机制；视觉机制","verb":"人物沿湿冷阶梯潜入下水道，下降从城市移动转化为道德坠落的视觉语法。","desc":"向下阶梯作为人性恶化的视觉符号。沿湿冷阶梯深入地底，象征着主角一步步卷入二战后维也纳的黑暗黑市与道德泥潭。楼梯间被用作“表世界与里世界的切口”。阶梯的下行彻底切断了地表的阳光与秩序，进入法外之地。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-04-img1-the-third-man.webp"]},{"code":"A-05","series":"A","name":"《搏击俱乐部》地下拳场楼梯 (Fight Club)","author":"大卫·芬奇｜类型：电影｜国家/地区：美国","year":"1999","media":"电影","cat":"影视","acts":["down","stay","thru"],"actsRaw":["下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"反复下行的楼梯把白领主体带入地下暴力共同体，下降成为逃离消费秩序与自我瓦解的入口。","desc":"从中产阶级秩序向原始暴力的下沉。从光鲜的酒吧/地下室入口沿着楼梯走下去，就是脱离社会身份、回归肉体搏杀的开始。楼梯间被用作“社会身份的剥离通道”。台阶的向下延伸，完美契合了心理学中“潜意识/本能”深埋于地下的拓扑结构。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-05-img1-fight-club.webp"]},{"code":"A-06","series":"A","name":"《黑天鹅》地铁与剧院楼梯 (Black Swan)","author":"达伦·阿伦诺夫斯基｜类型：电影｜国家/地区：美国","year":"2010","media":"电影","cat":"影视","acts":["down","stay","thru"],"actsRaw":["下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制；视觉机制","verb":"地下通道、后台楼梯与镜中身体不断交替，下行路径映照主角对完美与自我毁灭的沉溺。","desc":"昏暗的地铁阶梯、狭窄的后台楼梯，映照着女主角在追求“完美”过程中心理结构的崩溃。楼梯间被用作“心理阴影的垂直映射空间”。旋转、重复、下行的楼梯间，化为女主角无法逃脱的精神迷宫。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-06-img1-black-swan-subway-entrance.webp","楼梯间图片-webp格式/a-06-img2-black-swan.webp","楼梯间图片-webp格式/a-06-extra-black-swan-subway-portman.webp"]},{"code":"A-07","series":"A","name":"《蝙蝠侠：黑暗骑士崛起》深井监狱 (The Dark Knight Rises)","author":"克里斯托弗·诺兰｜类型：电影｜国家/地区：美国／英国","year":"2012","media":"电影","cat":"影视","acts":["up","down","stay","thru"],"actsRaw":["上升","下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"近乎垂直的井壁把失败者留在持续下坠的起点，重复攀爬才使身体的上升成为精神重生。","desc":"“深渊”是一座位于世界远古深处的监狱，它臭名昭著，被誉为“人间炼狱”。深渊中有一个类似井状的结构，囚犯可以攀爬试图逃脱。几乎所有尝试攀爬的人都失败了，因为两层平台之间的距离太远，无法跳跃。唯一成功逃脱的人（年轻的塔利亚）的传说激励了布鲁斯·韦恩，让他相信逃脱是可能的。逃脱只能通过肾上腺素来增强人体机能，使其远超常人。塔利亚和布鲁斯两次成功跳跃，都没有使用绳索，正是对死亡的恐惧激发了他们所需的肾上腺素，才使他们得以纵身一跃。","dim":"","sub":"","link":"https://batman.fandom.com/wiki/The_Pit","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-07-img1-dark-knight-rises-prison.webp"]},{"code":"A-08","series":"A","name":"电影《寄生虫》","author":"奉俊昊","year":"2019年","media":"变型","cat":"影视","acts":["up","down","thru"],"actsRaw":["上升","下降","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；可见性；压缩性","mech":"身体机制；社会机制；视觉机制","verb":"暴雨中一路下沉的阶梯，不可逾越的阶级鸿沟","desc":"重力与阶级命运的同构。暴雨中不断向下的长阶梯，不仅连接着富人区与半地下室，更象征着底层阶级无法逆转的下沉命运。楼梯间被用作“阶级流动不可逆的物理剖面”。雨水顺着台阶向下流淌的重力逻辑，直接转化为社会资本向底层沉淀压迫的具象表达。","dim":"","sub":"楼梯间具备三个核心的社会学属性： 1、可见性与隐藏性的对立（豪宅中的主楼梯是展示社会地位的舞台，而仆人梯则是将劳作人口隐形的暗道）； 2、空间隔离与垂直分层（高层与底层直接映射社会阶级的顶层与底层）； 3、身体姿态的强制凝视（在阶梯上向上看是仰望与崇拜，向下看是俯瞰与审视）","link":"https://nofilmschool.com/parasite-staircase-storytelling(https://nofilmschool.com/parasite-staircase-storytelling)(https://nofilmschool.com/parasite-staircase-storytelling(https://nofilmschool.com/parasite-staircase-storytelling))                 以下是《寄生虫》中楼梯如何巧妙地讲述故事的","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-08-img1-parasite-poster.webp","楼梯间图片-webp格式/a-08-img2-parasite-flooding-stairs.webp","楼梯间图片-webp格式/a-08-img3-parasite-uk-poster.webp"]},{"code":"A-09","series":"A","name":"《唐顿庄园》双重楼梯","author":"英剧","year":"2010年","media":"变型","cat":"影视","acts":["up","down","thru"],"actsRaw":["上升","下降","穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；视觉机制","verb":"主楼梯豪华与仆人梯逼仄构成的阶级双重奏","desc":"戈夫曼“前台/后台”理论的空间化。主楼梯是贵族展示财富、社交礼仪的前台；逼仄的仆人梯是维持这种奢华运转的后勤通道。楼梯间被用作“阶级分层的空间参照系”。两种极具对比性的楼梯材质与尺度，建立了英式庄园社会等级的绝对规范。","dim":"","sub":"楼梯间在“阶级与权力”中的 3 种抽象语法 1、 二元对立语法（主梯 vs 仆梯）：如《唐顿庄园》、欧洲豪宅仆人梯。通过“前台展示”与“后台隐形”的对比，建立阶级的统治规则。 2、重力与阶级位移语法（向上攀升 vs 向下沉淀）：如《寄生虫》、《大都会》、《雪国列车》。将物理上的高低直接套用到社会经济地位的高低上，向下意味着灾难与底层，向上意味着权力与统治。 3、空间仪式与威压语法（巨型大楼梯）：如凡尔赛宫、卡塞塔王宫、泰坦尼克号。利用庞大的尺度、奢华的材质与被凝视的视野，强制让人在攀爬时产生敬畏与自卑，进而巩固既有的政治或资本秩序。","link":"https://www.reddit.com/r/crazystairs/comments/1gm3h1m/18th_century_servant_stairs/","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-09-img1-downton-abbey-staircase.webp"]},{"code":"A-10","series":"A","name":"《楚门的世界》","author":"彼得·威尔","year":"1998年","media":"变型","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性","mech":"社会机制；视觉机制","verb":"挣脱体制控制与通往主体自由的终极出口","desc":"走出楚门/看客世界的门槛。通往蓝天背景墙顶部的白色阶梯，是整个巨型摄影棚（体制）的边缘。楼梯间被用作“打破虚假秩序的解构出口”。阶梯的终点是一扇门，迈上台阶象征着个体从被监视、被控制的客体，转变为拥有自由意志的主体。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/a-10-img1-the-truman-show.webp"]},{"code":"A-11","series":"A","name":"泰坦尼克号 (Titanic)","author":"詹姆斯·卡梅隆｜类型：电影｜国家/地区：美国","year":"1997","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"社会机制；心理机制；视觉机制","verb":"头等舱大楼梯既是被凝视的奢华舞台，也是阶级差异与沉没悲剧的容器。","desc":"资本阶级的公共仪式场域。头等舱大楼梯是展现财富与阶级身份的舞台；而三等舱的金属栅栏与梯道则是在灾难来临时封死底层生路的闸门。楼梯间被用作“阶级特权与生存权不对等的容器”。大楼梯展现了上层的优雅表演，而封锁的楼梯口则裸露了资本主义对生命的等级划分。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-11-img1-titanic-gate.webp"]},{"code":"A-12","series":"A","name":"大都会 (Metropolis)","author":"弗里茨·朗｜类型：电影｜国家/地区：德国","year":"1927","media":"电影","cat":"影视","acts":["down","thru"],"actsRaw":["下降","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"地下劳工城与上层统治塔楼通过垂直动线构成严格的阶级分区。","desc":"弗里茨·朗在《大都会》中将工业资本主义的极化形态转化为极致的垂直建筑模型：通过高耸的“新巴别塔”与深邃的“地下劳工城”建立绝对象征高差，并将楼梯间异化为规训身体的非人化机械管道——成群结队的劳工以完全一致的机械步伐在阶梯上向下沉降，使原本属于人类的垂直移动沦为被机器文明流水线剥削剩余价值的几何仪式。","dim":"","sub":"。","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-12-img1-metropolis.webp"]},{"code":"A-13","series":"A","name":"《色，戒》楼梯与门廊 (Lust, Caution)","author":"李安｜类型：电影｜国家/地区：中国／美国","year":"2007","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"狭窄楼梯连续连接会客、卧室与特务网络，人物在上下穿行中不断交换身份、欲望与权力。","desc":"老上海弄堂/公寓楼梯的秘密性。狭窄回旋的楼梯连接着世俗客厅、私密卧室与特务情报网，人物在上下穿行中频繁切换伪装。楼梯间被用作“政治悬疑与暧昧关系的转换闸口”。在狭窄高陡的台阶上，身体的碰撞与视线的交错成为了权力博弈的最前线。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-13-img1-lust-caution.webp"]},{"code":"A-14","series":"A","name":"《后窗》后巷消防梯 / 后窗 (Rear Window)","author":"阿尔弗雷德·希区柯克｜类型：电影｜国家/地区：美国","year":"1954年","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性；压缩性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"裸露外墙的偷窥视角，将邻里私密变为展示框,透过庭院的窥视，楼梯与窗成为叙事信息的开关。","desc":"在阿尔弗雷德·希区柯克（Alfred Hitchcock）执导的经典悬疑电影《后窗》（Rear Window, 1954）中，公寓后天井的外挂金属消防梯（Fire Escape Staircase）构成了极其独特的窥视舞台与危机通道。","dim":"阈限与凝视 —— 夹缝、窥视与道德危机","sub":"道德夹缝与欲望凝视","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-14-img1-rear-window.webp"]},{"code":"A-15","series":"A","name":"《女人步上台阶时》","author":"成濑巳喜男 / Laura Mulvey","year":"1960/1975年","media":"变型","cat":"影视","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；可见性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"酒吧阶梯作为男性凝视与道德审判的靶场","desc":"楼梯间被用作“世俗生存与心理防线的物理门槛”。攀爬台阶的重力感直接对应着女性在男权社会维持尊严的艰难。","dim":"","sub":"1、视线的非对称性与窥视视角（在台阶上下或对墙窗口，窥视者与被窥视者形成天然的高低视角差）； 2、道德与身份的阈限状态（Liminality）（楼梯间既非纯粹的私人卧室，也非纯粹的公共大街，是偷情、交易与道德越界的理想夹缝）； 3、动态身体的欲望化呈现（行走、攀爬、下楼等动作赋予了身体在重力作用下的律动感，使其成为被凝视与被解构的对象）。","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-15-img1-when-a-woman-ascends-the-stairs.webp"]},{"code":"A-16","series":"A","name":"偷窥狂 (Peeping Tom)","author":"迈克尔·鲍威尔｜类型：电影｜国家/地区：英国","year":"1960","media":"电影","cat":"影视","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"摄影机与楼梯共同构成窥视行为，观者被迫参与施害者视角。","desc":"主角在昏暗的狭窄楼梯间跟踪女性，用装有尖刀的摄影机记录受害者临死前的恐惧表情。楼梯间被用作“窥视者狩猎的狭长陷阱”。回旋的楼梯阻断了视线与逃生路线，放大了窥视者的绝对掌控权。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-16-img1-peeping-tom.webp"]},{"code":"A-17","series":"A","name":"三十九级台阶 (The 39 Steps)","author":"阿尔弗雷德·希区柯克｜类型：电影｜国家/地区：英国","year":"1935","media":"电影","cat":"影视","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"楼梯与走廊中的追逐将误会、逃亡和道德判断压缩为连续悬念。","desc":"在阿尔弗雷德·希区柯克执导的经典悬疑片《三十九级台阶》（The 39 Steps, 1935）中，“三十九级台阶”既是贯穿全片的谜题代号（间谍组织名称），也是主人公在逃亡与追捕过程中频繁跨越的垂直物理关隘。楼梯间变为了“代号具象化与垂直逃亡通道”。电影将一个抽象的军事间谍组织名称命名为“台阶”，使整场逃亡天然带有向上攀爬、逐层揭密与跨越关隘的几何隐喻。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-17-img1-the-39-steps.webp"]},{"code":"A-18","series":"A","name":"白日美人 (Belle de Jour)","author":"路易斯·布努埃尔｜类型：电影｜国家/地区：法国","year":"1967","media":"电影","cat":"影视","acts":["down","thru"],"actsRaw":["下降","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"楼梯和走廊连接体面家庭与隐秘欲望，构成欲望与道德的双重生活。","desc":"在路易斯·布努埃尔（Luis Buñuel）执导的超现实主义经典电影《白日美人》（Belle de Jour, 1967）中，由阿兰·德龙的前妻白兰达或凯瑟琳·德纳芙（Catherine Deneuve）饰演的女主角塞芙丽娜（Séverine），其身处的巴黎公寓及高级妓院楼梯间，是展现中产阶级道德伪装与潜意识受虐幻想的关键空间。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-18-img1-belle-de-jour.webp"]},{"code":"A-19","series":"A","name":"怪房客 (The Tenant)","author":"罗曼·波兰斯基｜类型：电影｜国家/地区：法国","year":"1976","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；可见性；压缩性","mech":"社会机制；心理机制；视觉机制","verb":"公寓楼梯间既是邻里监视网络，也是身份焦虑与欲望投射的场所。","desc":"波兰斯基镜头下典型的哥特式巴黎公寓楼梯。狭窄、陡峭且呈现无限延伸感，天井中央的垂直视野极具压迫感与窥视感，象征主人公精神一步步走向崩溃与孤立。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-19-img1-the-tenant.webp"]},{"code":"A-20","series":"A","name":"《大开眼戒》豪宅大楼梯 (Eyes Wide Shut)","author":"斯坦利·库布里克｜类型：电影｜国家/地区：美国／英国","year":"1999","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；可见性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"面具舞会的巨大楼梯组织窥视、入场与追逐，欲望在私人宅邸中被仪式化为危险的阶层游戏。","desc":"神秘邪教聚会的豪宅大楼梯上，蒙面权力精英高高在上地凝视着底层的裸体与罪恶。楼梯间被用作“掌控与被展示的崇高舞台”。宽阔的对称阶梯将性、权力与视线交织成极其肃穆且不可侵犯的阶级礼仪。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-20-img1-eyes-wide-shut.webp"]},{"code":"A-21","series":"A","name":"《蓝丝绒》公寓楼梯与壁橱 (Blue Velvet)","author":"大卫·林奇｜类型：电影｜国家/地区：美国","year":"1986","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"偷窥者沿楼梯与壁橱缝隙进入他人的私密暴力，日常住宅因此显出欲望和道德的双重暗面。","desc":"大卫·林奇打造的典型美式旧公寓楼梯间。昏暗的黄褐色灯光、深色木质扶手与暗红地毯，配合壁橱与狭窄走廊，营造出一种表面平静、实则蕴含欲望与危险的心理悬疑氛围。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-21-img1-blue-velvet-wood-stairs.webp","楼梯间图片-webp格式/a-21-img2-blue-velvet-apartment.webp"]},{"code":"A-22","series":"A","name":"《西西里的美丽传说》广场与楼梯 (Malèna)","author":"朱塞佩·托纳多雷｜类型：电影｜国家/地区：意大利","year":"2000","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"广场、台阶与阳台构成层层观看装置，群体的欲望把女性身体推向公开审判和道德暴力。","desc":"典型的西西里古城巴洛克风格石阶与广场楼梯。敞开式的室外石梯成为了全镇视线汇聚的“舞台”，展现出视线暴力与公共审判感。玛莲娜走过广场并步上高台阶，全镇男性的欲望凝视与女性的嫉妒仇恨在垂直高差中被无限放大。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-22-img1-sicily-stone-steps.webp"]},{"code":"A-23","series":"A","name":"《高跟鞋》楼梯与舞台 (High Heels)","author":"佩德罗·阿莫多瓦｜类型：电影｜国家/地区：西班牙","year":"1991","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"楼梯被拍成连续表演的舞台，母女关系、欲望与秘密在上下换装和观看中不断重演。","desc":"高跟鞋在台阶上敲击出的声音，在楼梯间回荡，成为母女间权力控制与欲望羁绊的听觉符码。楼梯间被用作“身体回响与心理剧场”。垂直台阶放大了踩踏的音效，将步态演变为女性心理博弈的语言。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-23-img1-high-heels.webp"]},{"code":"A-24","series":"A","name":"《美国丽人》住宅楼梯与走廊 (American Beauty)","author":"萨姆·门德斯｜类型：电影｜国家/地区：美国","year":"1999","media":"电影","cat":"影视","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；连续重复性；可见性","mech":"社会机制；心理机制；视觉机制","verb":"楼梯、走廊与卧室门框把偷窥欲望嵌入中产家庭，表面的秩序在反复观看中逐步破裂。","desc":"（原表未提供单独解释说明）","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":[]},{"code":"A-25","series":"A","name":"夜 (La Notte)","author":"米开朗基罗·安东尼奥尼","year":"1961","media":"原型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性","mech":"心理机制；时间机制；视觉机制","verb":"楼梯、走廊和玻璃立面组织出都市中人物之间的疏离与停顿。","desc":"《夜》中的楼梯空间延续了安东尼奥尼对现代都市疏离感的表现。楼梯作为连接不同空间的过渡区域，承载人物之间无法沟通的情感距离。人物在楼梯上的移动并非通向新的目的地，而是在空旷空间中体现关系的停滞与心理隔阂，楼梯成为现代人孤独状态的视觉象征。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-25-img1-la-notte.webp"]},{"code":"A-26","series":"A","name":"蚀 (L’Eclisse)","author":"米开朗基罗·安东尼奥尼","year":"1962","media":"原型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；阈限性","mech":"社会机制；心理机制；时间机制","verb":"股票交易所、住宅楼梯与空旷街角成为关系和意义消散的容器。","desc":"《蚀》中的楼梯延续了安东尼奥尼对现代都市中人与空间关系的探索。楼梯作为连接不同场所的过渡区域，却没有带来真正的交流与抵达，而呈现出人物之间的疏离和情感消散。楼梯成为一种“空白空间”，承载现代人在城市环境中的孤独感与关系的不确定性。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-26-img1-leclisse.webp"]},{"code":"A-27","series":"A","name":"红色沙漠 (Red Desert)","author":"米开朗基罗·安东尼奥尼","year":"1964","media":"原型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性","mech":"社会机制；心理机制；视觉机制","verb":"工业设施与住宅阶梯被色彩和雾气异化，映射人物精神失序。","desc":"《红色沙漠》中的楼梯意象融入安东尼奥尼对工业社会和现代人心理状态的探索。楼梯作为连接不同空间的通道，却被工业环境中的冷漠材质和机械秩序包围，成为人物内心孤独与精神不适的外化。它象征人在高度现代化环境中的失衡状态，表现人与环境之间逐渐产生的隔离感。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":[]},{"code":"A-28","series":"A","name":"《广告狂人》办公室楼梯间 (Mad Men)","author":"马修·维纳等","year":"2007—2015","media":"原型","cat":"影视","acts":["up","down","stay","thru"],"actsRaw":["上升","下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"玻璃办公室里的人物一次次退到楼梯间吸烟、崩溃和密谈，标准化的公司流线成为孤独与秘密的容器。","desc":"《广告狂人》里的办公室楼梯间，既是60年代麦迪逊大街职场人上下穿梭、暂时抽离办公室紧绷压力的喘息缓冲地带，也是对应角色在事业爬升与精神滑落之间的悬停节点，精准映照出消费主义浪潮下这群广告从业者在光鲜职场外壳下，身份错位、内心悬空的生存状态。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-28-img1-mad-men.webp"]},{"code":"A-29","series":"A","name":"《马男波杰克》马蹄湾公寓楼梯 (BoJack Horseman)","author":"Raphael Bob-Waksberg等｜类型：动画｜国家/地区：美国","year":"2014—2020","media":"动画","cat":"影视","acts":["up","down","stay","thru"],"actsRaw":["上升","下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"住宅的落地窗、泳池与楼梯构成反复的孤独舞台，角色在上升与坠落之间循环确认自我的空洞。","desc":"（原表未提供单独解释说明）","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":[]},{"code":"A-30","series":"A","name":"《盗梦空间》彭罗斯阶梯","author":"克里斯托弗·诺兰","year":"2010年","media":"变型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；压缩性","mech":"社会机制；心理机制；时间机制","verb":"梦境防卫机制中的封闭逻辑环路","desc":"《盗梦空间》中的彭罗斯阶梯，作为造梦师构建的不可能建筑，在楼梯间意象层面呈现出多重隐喻：它以无限循环却永无终点的阶梯形态，成为被困在梦境认知闭环中无法突破的象征，既对应柯布被妻子自杀阴影困于记忆牢笼的心理困境，也隐喻现实中被重复规训裹挟、永远在循环中打转却无法抵达更高维度的生存状态，是对现代人生存困境的抽象化表达。","dim":"","sub":"","link":"https://www.imdb.com/title/tt1375666/mediaviewer/rm2732344321(https://www.imdb.com/title/tt1375666/mediaviewer/rm2732344321)(https://www.imdb.com/title/tt1375666/mediaviewer/rm2732344321(https://www.imdb.com/title/tt1375666/mediaviewer/rm2732344321))","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-30-img1-inception-penrose-stairs.webp"]},{"code":"A-31","series":"A","name":"《纪念碑谷》 / 纪念碑谷 (Monument Valley)","author":"ustwo games","year":"2014年","media":"变型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"心理机制；时间机制；视觉机制","verb":"利用视错觉与轴测投影构建可旋转解谜机制，用不可能几何的楼梯与路径把解谜与空间叙事结合。","desc":"《纪念碑谷》的楼梯意象直接致敬埃舍尔《上下阶梯》的彭罗斯悖论，将现实中不可能存在的循环阶梯转化为可交互的解谜核心，玩家通过旋转、折叠场景，让看似断档的阶梯在特定视角下连通，打破物理空间规则，让主角艾达在无限循环的错视台阶中完成空间认知的突破。","dim":"","sub":"","link":"https://www.monumentvalleygame.com","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-31-img1.webp"]},{"code":"A-32","series":"A","name":"迷宫 (Labyrinth)","author":"吉姆·亨森","year":"1986","media":"变型","cat":"影视","acts":["up","stay"],"actsRaw":["上升","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；心理机制；时间机制","verb":"埃舍尔式楼梯与空间翻转把迷宫转化为成长叙事中的规则游戏。","desc":"《吉姆·亨森迷宫》（Labyrinth）中的楼梯意象延续了埃舍尔“不可能阶梯”的空间悖论，以奇幻化的螺旋结构构建出“无起点无终点”的阈限空间。迷宫中心的旋转楼梯打破线性时间逻辑，主角莎拉在攀爬过程中，阶梯会随她的移动变换方向，将物理空间的“上下”转化为精神层面的“迷失与觉醒”。这种楼梯不仅是逃离迷宫的路径，更象征着成长中对自我认知的探索——就像主角在螺旋上升中逐渐理解责任与勇气，楼梯的循环本质正是“从迷失到找到自我”的成长隐喻。","dim":"","sub":"","link":"https://www.henson.com/galleries/labyrinth(https://www.henson.com/galleries/labyrinth)(https://www.henson.com/galleries/labyrinth(https://www.henson.com/galleries/labyrinth))","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-32-img1-labyrinth-escher-stairs.webp"]},{"code":"A-33","series":"A","name":"奇异博士 (Doctor Strange)","author":"斯科特·德瑞克森","year":"2016","media":"变型","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"镜像维度中的折叠楼梯重塑重力与方向，使空间成为可操作的几何对象。","desc":"《奇异博士》里的折叠楼梯是斯科特·德瑞克森打造的核心视觉符号，它打破常规三维物理规则，以交错折叠、无限延伸的形态，既是影片魔法世界观的标志性视觉奇观，也是主角从傲慢外科医生到至尊法师完成认知跃迁的空间隐喻，同时承载着打破日常线性认知、打通现实与多元魔法维度的叙事功能，把超现实魔法设定落地为极具冲击力的直观影像。","dim":"","sub":"","link":"","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-33-ing1.webp"]},{"code":"A-34","series":"A","name":"安提腔伯 (Antichamber)","author":"Alexander Bruce","year":"2013","media":"变型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性","mech":"心理机制；时间机制；视觉机制","verb":"非欧几里得空间与循环楼梯持续违反玩家对方向的预期。","desc":"《环绕走廊》（英语：Antichamber）是一款第一人称解谜平台游戏，由澳大利亚开发者亚历山大·“Demruth”·布鲁斯创作。游戏中的许多谜题是基于不可能的图形现象，例如：通道会依照玩家面朝的方向通往不同位置，以及在正常三维空间中看似不可能存在的结构[2][3]。游戏还包含心理探索元素，透过简短的建议帮助玩家找出解谜方法，同时也传达对现实生活的箴言。","dim":"","sub":"","link":"https://store.steampowered.com/app/219890/Antichamber/?l=tchinese","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-34-img1-antichamber.webp"]},{"code":"A-35","series":"A","name":"《迷魂记》“滑动变焦”梯井","author":"希区柯克","year":"1958年","media":"变型","cat":"影视","acts":["down","stay","thru"],"actsRaw":["下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；心理机制；视觉机制","verb":"镜头变焦将封闭井道重构为吞噬理智的向心晕眩","desc":"希区柯克利用古老钟楼内四墙围合的深邃垂直井道，将主角的恐高症（眩晕）具象化，也象征着他无法掌握局势、无法施救他人的无力感。画面中镜头拉远的同时镜头变焦推进，使楼梯间的底部看似被无限拉远延伸，原本封闭的安全通道转瞬间被异化为吞噬理智、重力失衡的心理深渊。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-35-img1-vertigo-stairwell-zoom.webp"]},{"code":"A-36","series":"A","name":"《意外空间》","author":"伊萨克·埃斯班","year":"2014年","media":"变型","cat":"影视","acts":["up","down","stay","thru"],"actsRaw":["上升","下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"拓扑折叠的梯井作为吞噬时间与困顿人生的牢笼","desc":"墨西哥导演伊萨克·埃斯班执导的科幻悬疑电影。影片描绘了一对兄弟与一名警察被困在一个无限循环的九层公寓楼梯间内，无论向上还是向下走，都会永远回到同样的九层，时间与空间在此发生逻辑断层。它是“楼梯间”作为无限死循环与存在主义困局的极端形态。电影抓住了楼梯间“四壁围合、垂直延伸、连接上下”的几何特征，将其彻底异化为一个无法逃脱的三维时间/重力黑洞。在这个被墙体死死封锁的容器里，原本代表移动与通行的过渡空间，变为了吞噬生命、映射绝望与时间停滞的心理牢笼。","dim":"","sub":"","link":"","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-36-img1-the-incident-poster.webp"]},{"code":"A-37","series":"A","name":"《后室 Backrooms》","author":"A24 / Liminal Space","year":"2026年/当代","media":"变型","cat":"影视","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；连续重复性；阈限性","mech":"社会机制；心理机制；时间机制","verb":"失去前后文、无限重复的黄墙楼梯间（阈限空间）","desc":"在技术加速变革、仪式缺失的现代社会，我们几乎长期处于一种心理上的状态，对未来的不确定感让我们感到生活正在从身边流逝。","dim":"","sub":"","link":"","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-37-img1.webp"]},{"code":"A-38","series":"A","name":"《8号出口》电影，游戏","author":"川村元气","year":"2025","media":"变型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；心理机制；时间机制","verb":"心理恐怖电影，重复通过的楼梯口","desc":"《8号出口》是步行模拟器游戏，玩家在游戏开场时身处地下通道中，游戏要求玩家从地下通道的8号出口离开地下通道。游戏中除了地下出口场景带有阈限空间诡异氛围外[4]，异变亦多带有恐怖成分，例如墙壁上的海报会变成鬼脸，以及长廊中出现明显致敬电影《闪灵》的挡路双胞胎。[5]异变可分为两类，第一种为非致命异变，玩家可以在走廊长时间逗留，只要观察到走廊有异常，即可随时返回；而第二种则为致命异常，触发致命异常时，玩家需要尽快逃离本段走廊，否则将会被异常“吞噬”。","dim":"","sub":"","link":"https://playism.com/cn/game/the-exit-8/","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-38-img1.webp"]},{"code":"A-39","series":"A","name":"《恶魔城》无限长阶梯","author":"KONAMI","year":"游戏文化","media":"变型","cat":"影视","acts":["up","stay"],"actsRaw":["上升","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"永远走不到尽头的程序死循环，制造心理压迫","desc":"KONAMI在《恶魔城》系列中设计的无限长阶梯，是哥特暗黑世界观下极具标志性的空间意象，它以违背常规物理逻辑的无尽爬升形态，既是贝尔蒙特家族等吸血鬼猎人讨伐德古拉途中漫长试炼的具象化载体，也暗合系列“永恒对抗黑暗”的核心主题，让玩家在循环往复的攀登中直观感受到宿命式的压迫感与永无止境的抗争属性。","dim":"","sub":"","link":"https://steamcommunity.com/sharedfiles/filedetails/?l=japanese&id=2985403534","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-39-img1-castlevania-endless-stairs.webp"]},{"code":"A-40","series":"A","name":"《黑客帝国》猫与楼梯","author":"沃卓斯基姐妹","year":"1999年","media":"变型","cat":"影视","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；连续重复性；阈限性；压缩性","mech":"社会机制；时间机制","verb":"重复出现的楼梯间作为代码重写与时空扭曲信号","desc":"楼梯间出现的重复黑猫（Deja vu），是矩阵系统修改数据时的“故障提示”，而楼梯的封闭空间则放大了这种异常带来的不安感。楼梯的固定结构与黑猫的随机闯入形成冲突，直观呈现“稳定秩序被打破”的系统异常，强化了“现实可被篡改”的核心设定。","dim":"","sub":"","link":"","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-40-img1-matrix-black-cat.webp"]},{"code":"A-41","series":"A","name":"眩晕 (Vertigo)","author":"阿尔弗雷德·希区柯克","year":"1958","media":"变型","cat":"影视","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；重力性；可见性","mech":"身体机制；心理机制；视觉机制","verb":"塔楼楼梯与眩晕镜头把高度恐惧与心理失常绑定为影像体验。","desc":"电影利用了大量的滑动变焦(Dolly Zoom)（镜头360度旋转）的摄影手法去展现史考提的恐高症，因此这种手法也被称为“眩晕效果”。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E8%BF%B7%E9%AD%82%E8%A8%98","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-41-img1-vertigo-tower-stairs.webp"]},{"code":"A-42","series":"A","name":"精神病患者 (Psycho)","author":"阿尔弗雷德·希区柯克","year":"1960","media":"变型","cat":"影视","acts":["up","stay"],"actsRaw":["上升","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"楼梯顶端的谋杀镜头把上行的日常动作变成极致的恐惧。","desc":"希区柯克将普通居家楼梯改造成了经典惊悚意象：原本用于日常上下楼的平缓上行路径，被他用仰拍镜头、明暗割裂的光影和步步逼近的剪辑节奏，把“向上走”这个毫无攻击性的日常动作，直接变成了观众和主角同步逼近未知死亡的心理过程。楼梯的每一级台阶都在拉长悬疑的压迫感，顶端那个本该是普通卧室的空间，却藏着人格分裂后最黑暗的秘密，彻底撕碎了人们对“居家日常安全”的惯性认知，让看似平平无奇的楼梯从此成了影史里能自带紧绷恐惧感的标志性符号。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E9%A9%9A%E9%AD%82%E8%A8%98","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-42-img1-psycho-stairs.webp"]},{"code":"A-43","series":"A","name":"蝴蝶梦 (Rebecca)","author":"阿尔弗雷德·希区柯克","year":"1940","media":"变型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；压缩性","mech":"社会机制；心理机制；时间机制","verb":"庄园的楼梯与房间承载前任女主人阴影，形成对现任身份的心理吞噬。","desc":"《蝴蝶梦》里希区柯克把庄园楼梯变成了阶级恐惧与秘密的载体：德温特夫人作为底层闯入者，每一次踏上庄园楼梯都像踩在无形的阶级鸿沟上，每一级台阶都在放大她对贵族生活的陌生与恐惧；管家丹弗斯故意引导她走上通往丽贝卡卧室的旋转楼梯，用楼梯的华丽与封闭感，把她困在丽贝卡的阴影里，让楼梯成了过去的幽灵不断压制现在的具象化空间，最终完成了从日常通行空间到阶级压迫与心理囚禁空间的彻底转化。","dim":"","sub":"","link":"https://zh.wikipedia.org/zh-hans/%E8%9D%B4%E8%9D%B6%E6%A2%A6_(%E7%94%B5%E5%BD%B1)","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-43-img1-rebecca-manderley-stairs.webp"]},{"code":"A-44","series":"A","name":"去年在马里昂巴德 (Last Year at Marienbad)","author":"阿伦·雷乃","year":"1961","media":"变型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"心理机制；时间机制；视觉机制","verb":"旅馆的长廊与楼梯时间循环中反复出现，空间成为记忆与时间的迷宫。","desc":"《去年在马里昂巴德》里雷乃把楼梯变成了时间与记忆的迷宫载体：酒店里无尽重复、看不到明确终点的对称楼梯，本身没有现实通行的功能性，全程在循环延展的空间感里不断拉长暧昧的时间维度，让上下楼的日常动作完全消失，楼梯彻底成了模糊现实、梦境与虚假记忆边界的视觉符号，配合影片开放式的叙事，把观众直接拖进分不清“去年是否真的存在过相遇”的迷离状态里。","dim":"","sub":"","link":"https://www.chinesefilmcritics.com/film/1344-last-year-at-marienbad","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-44-img1-last-year-marienbad-poster.webp","楼梯间图片-webp格式/a-44-img2-marienbad-staircase.webp"]},{"code":"A-45","series":"A","name":"闪灵 (The Shining)","author":"斯坦利·库布里克","year":"1980","media":"变型","cat":"影视","acts":["up","stay","thru"],"actsRaw":["上升","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；可见性；压缩性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"酒店的大楼梯和循环走廊把家庭暴力、记忆与时间错乱压缩为心理牢笼。","desc":"《闪灵》里楼梯间是权力反转与心理压迫的核心载体：原本象征家庭权威的垂直上行楼梯，被库布里克通过「下强上弱」的反常规构图彻底颠覆——站在下方的杰克通过低角度仰拍获得威胁性，身处高处的温蒂被高角度俯拍困在画面边缘，楼梯的物理高度反而成了温蒂被压制的空间证明。这场长达三分多钟的楼梯对峙，每一级台阶都在推进情绪递进：从温蒂被逼上楼的祈求，到恐惧顶点的挥棒反击，最终完成从猎物到反抗者的权力反转，楼梯间的空间压迫感和情绪爆发形成完美共振，让原本承载家庭功能的日常空间，变成了女性觉醒、父权瓦解的具象化舞台。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E9%97%AA%E7%81%B5_(%E7%94%B5%E5%BD%B1)","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-45-img1-the-shining-stairs-set.webp"]},{"code":"A-46","series":"A","name":"鬼入侵 (The Haunting of Hill House)","author":"迈克·弗拉纳根","year":"2018","media":"变型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"旋转楼梯与不断变形的宅邸把创伤记忆塑造成无法逃脱的时间循环。","desc":"《鬼入侵》里的旋转楼梯之所以是全剧的核心，是因为它串起了所有关键情节：它是希尔山庄里永远走不到头的诡异空间，童年时五个孩子无数次在上面跑上跑下，却总觉得台阶数不对，暗处还藏着各种幽灵在栏杆后窥视；平安夜当晚母亲奥利维亚就是从这道楼梯坠楼身亡，多年后小女儿内尔也以一模一样的歪脖死状死在楼梯顶端，完成了悲剧的宿命闭环。导演还在这里用17分钟的神级长镜头，让童年的孩子和成年的自己在楼梯上无缝擦肩而过，26年的时间差被这道楼梯彻底打通，所有没说出口的悔恨、没和解的童年创伤，全被锁在了这一圈圈转不完的台阶里，让它从普通的建筑直接变成了全剧“创伤永远循环”的具象化身。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E7%8C%9B%E9%AC%BC%E5%B1%8B_(1963%E5%B9%B4%E9%9B%BB%E5%BD%B1)","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-46-img1-hill-house-staircase.webp"]},{"code":"A-47","series":"A","name":"卡里加里博士的小屋 (The Cabinet of Dr. Caligari)","author":"罗伯特·维内","year":"1920","media":"变型","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性；压缩性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"倾斜楼梯、扭曲墙面和阴影把叙事空间变成主角精神错乱的投射。","desc":"《卡里加里博士的小屋》里，楼梯是表现主义风格的核心视觉符号：全片楼梯与建筑都被刻意设计成严重倾斜扭曲的形态，完全违背现实空间逻辑，这种物理结构的扭曲直接外化了卡里加里博士所构建的疯狂非理性世界，让观众从视觉层面就能直观感受到角色所处的错乱精神状态；而倾斜楼梯构成的封闭场域，也隐喻着在这个被权力操控的扭曲世界里，个体失去对现实的判断能力，只能被裹挟着走向毁灭，楼梯的不规则形态成为了疯狂权力对现实扭曲的具象化表达。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E5%8D%A1%E9%87%8C%E5%8A%A0%E9%87%8C%E5%8D%9A%E5%A3%AB%E7%9A%84%E5%B0%8F%E5%B1%8B","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/a-47-img1-cabinet-dr-caligari.webp"]},{"code":"A-48","series":"A","name":"寂静岭2 (Silent Hill 2)","author":"Team Silent","year":"2001","media":"变型","cat":"影视","acts":["up","down","stay"],"actsRaw":["上升","下降","停留（迷失）"],"trait":"垂直方向性；连续重复性；阈限性；压缩性","mech":"心理机制；时间机制","verb":"无限向下的楼梯与重复空间把罪疚、惩罚和时间停滞变为可探索的心理地形。","desc":"《寂静岭2》里的楼梯是詹姆斯未被直面的愧疚与救赎之路的具象化身：那些永远走不到头、结构诡异变形的旋转楼梯，把抽象的创伤内疚直接变成了玩家能一步步踩上去的窒息空间，每一层盘旋向上的台阶都在不断拉扯詹姆斯不肯面对的杀妻真相，最终通向最终审判的楼梯顶端，就是他必须卸下所有伪装、直面自己全部罪恶才能获得救赎的心理边界，把这款游戏“所有人都在自己的寂静岭里走不出”的核心内核，完全压缩进了这一段段扭曲向上的垂直空间里。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-48-img1-silent-hill-2-stairs.webp"]},{"code":"A-49","series":"A","name":"《异世浮生》楼梯与地铁 (Jacob's Ladder)","author":"阿德里安·莱恩","year":"1990","media":"变型","cat":"影视","acts":["up","down","stay","thru"],"actsRaw":["上升","下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；心理机制；时间机制","verb":"地铁、公寓与医院楼梯在主角创伤记忆中反复重组，攀爬与坠落成为生死边界的时间回环。","desc":"《异世浮生》里楼梯是主角精神世界的核心载体，串联起他的创伤与解脱：主角因越战创伤、儿子早夭陷入精神错乱，楼梯成为他逃避现实的空间——他在楼梯间的上下移动对应着不同时空的切换，既是对痛苦过往的逃离，也是潜意识里对“回到过去改变悲剧”的执念；而影片结尾在洒满阳光的楼梯上，主角在儿子牵引下走向光明，楼梯成为他放下尘世烦扰、完成精神解脱的象征，最终他主动选择回到越战战场“死亡”，完成从逃避到接纳的心理闭环，楼梯的意象也从逃避空间升华为精神救赎的通道。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E6%99%82%E7%A9%BA%E6%94%94%E6%88%AA","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-49-img1-jacobs-ladder-poster.webp"]},{"code":"A-50","series":"A","name":"《阴风阵阵》舞蹈学院楼梯 (Suspiria)","author":"达里奥·阿基多","year":"1977","media":"变型","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；压缩性","mech":"社会机制；心理机制","verb":"学院内部的螺旋、楼梯与隐秘房间把舞蹈训练转成巫术仪式，空间越向内部深入越像心理陷阱","desc":"《阴风阵阵》里的舞蹈学院楼梯是女巫权力统治与献祭仪式的空间载体：学院内部的楼梯构建了自成体系的封闭运作空间，女巫头目玛寇思通过内部选举维持统治，楼梯作为学院权力运作的物理场域，每一级台阶都在强化她以崇高理想名义进行统治的合法性；而最终的献祭仪式中，舞者们在楼梯间完成舞蹈与巫术的结合，楼梯成为女巫们施展仪式、完成权力惩戒的核心空间，将舞蹈学院这个社会微缩模型的权力运作与邪恶本质，都浓缩在了垂直的楼梯空间里。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/a-50-img1-suspiria-red-stairwell.webp"]},{"code":"A-51","series":"A","name":"《恐怖游轮》船舱楼梯 (Triangle)","author":"克里斯托弗·史密斯","year":"2009","media":"变型","cat":"影视","acts":["up","stay","thru"],"actsRaw":["上升","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"身体机制；心理机制；时间机制","verb":"船内楼梯与舱门不断重复同一场暴力，空间循环把时间牢笼表现为可再次进入的日常动线。","desc":"《恐怖游轮》里的船舱楼梯是杰西自我惩罚与循环困局的具象化身：它是连接不同时空的封闭通道，不同阶段的杰西会在楼梯间完成身份的转换与杀戮的传递，每一次攀爬都在重复“踏入循环—制造杀戮—被新杰西击败”的固定轨迹，楼梯的逼仄空间与重复出现的门、楼梯结构，将杰西无法与过去和解的愧疚、徒劳挣扎的宿命彻底锁死，成为她永远无法逃离的自我囚禁牢笼，完美呼应了影片“最难逃出的命运是亲手制造的自己”的核心主题。","dim":"","sub":"","link":"https://zh.wikipedia.org/zh-cn/%E6%81%90%E6%80%96%E6%B8%B8%E8%BD%AE","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-51-img1-triangle-poster.webp"]},{"code":"A-52","series":"A","name":"《P.T.》L形走廊与楼梯 (P.T.)","author":"小岛制作","year":"2014","media":"变型","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；压缩性","mech":"心理机制；时间机制","verb":"玩家每次转角后返回同一走廊与楼梯，重复空间在细微变化中把家宅改写成无法逃离的心理牢笼。","desc":"《P.T.》里的L形走廊与楼梯是心理恐惧与未知循环的核心载体：L形走廊通过恒定却暗藏空间异变的设计，把未知的恐惧贯穿始终，每次循环中细微的环境变动不断拉扯玩家的好奇心，让玩家在明知循环却无法逃脱的压迫感中，一步步陷入对未知的恐惧；而楼梯作为无法上楼的封闭空间，和走廊共同构成了无法逃离的循环场域，楼梯的存在不断提醒着玩家被困的处境，最终楼梯通向的地下室门后，正是初始的诡异小屋，完成了整个循环的闭环，将玩家永远困在这个无法醒来的噩梦空间里，让空间本身成为了心理恐惧的具象化表达。","dim":"","sub":"","link":"","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-52-img1-pt-staircase.webp"]},{"code":"A-53","series":"A","name":"《层层恐惧》画家宅邸楼梯 (Layers of Fear)","author":"Bloober Team｜类型：游戏｜国家/地区：波兰","year":"2016","media":"游戏","cat":"影视","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"楼梯与房间随画作推进不断增删，宅邸结构直接呈现艺术家记忆、罪疚和创作崩坏。","desc":"《层层恐惧》画家宅邸的楼梯是画家心理崩溃与艺术执念的具象化载体：随着剧情推进，楼梯从最初正常的木质结构逐渐扭曲变形，台阶时而断裂时而错位，完美映射出画家从压抑克制到癫狂失控的精神变化；楼梯作为连接不同艺术创作阶段的通道，既是画家追求艺术巅峰的攀爬之路，也是他被内心负罪感与创作压力不断撕扯的痛苦轨迹，最终走向断裂的楼梯，象征着他艺术生涯的终结与精神世界的彻底崩塌，将画家的心理挣扎与艺术悲剧浓缩在了这一段段扭曲变形的垂直空间里。","dim":"","sub":"","link":"https://store.steampowered.com/app/391720/Layers_of_Fear_2016/?l=schinese&curator_clanid=26467456&curator_listid=37017","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-53-img1.webp"]},{"code":"A-54","series":"A","name":"《失忆症：黑暗后裔》城堡楼梯 (Amnesia: The Dark Descent)","author":"Frictional Games","year":"2010","media":"游戏","cat":"影视","acts":["up","down","stay","thru"],"actsRaw":["上升","下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"黑暗城堡的楼梯把人引向地窖与刑房，探索越深，记忆越清晰，逃生路线也越像自我审判。","desc":"《失忆症：黑暗后裔》里的城堡楼梯是未知恐惧与生存压力的核心载体：楼梯本身是连接城堡不同层级的垂直通道，却被设计成永远向下延伸的压抑结构，每一次攀爬都在逼近城堡深处的黑暗与怪物；楼梯的吱呀声响与昏暗光线，放大了玩家对未知的恐惧，而无法回头的单向楼梯，将玩家彻底困在这个必须不断向下探索的绝望空间里，完美呼应了游戏“在黑暗中对抗恐惧”的核心体验，楼梯的设计让空间本身就成为了恐怖氛围的一部分。","dim":"","sub":"","link":"https://store.steampowered.com/app/57300/Amnesia_The_Dark_Descent/?l=schinese","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/a-54-img1-amnesia-castle-stairs.webp"]},{"code":"A-55","series":"A","name":"功夫 (Kung Fu Hustle) 电影","author":"周星驰","year":"2004","media":"电影","cat":"影视","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；连续重复性；阈限性；可见性；压缩性","mech":"社会机制；视觉机制","verb":"猪笼城寨的楼梯、天台和窄巷承载密集邻里关系，也把公共空间转化为冲突舞台。","desc":"《功夫》中的楼梯、天台和窄巷把猪笼城寨的各层生活串联起来，人物在其中追逐、围观、争吵和冲突。楼梯因此成为密集邻里关系的压缩器，把公共生活与戏剧冲突同时推向上方空间。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/a-55-img1-kung-fu-hustle-pigsty-alley.webp"]},{"code":"A-56","series":"A","name":"七十二家房客 (The House of 72 Tenants) 电影","author":"王为一","year":"1963","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性；压缩性","mech":"社会机制；心理机制；视觉机制","verb":"多层租屋的楼梯连接不同住户，公共空间中的互相窥视与互助构成市井生活。","desc":"多层租屋的楼梯连接彼此靠得很近的住户，窥视、争吵、互助和情报交换都在公共过道中发生。楼梯间因此成为缺乏隐私的集体生活界面，让人际关系既亲密又充满张力。它既是信息流通的通道，也是冲突爆发的现场。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":[]},{"code":"A-57","series":"A","name":"岁月神偷 (Echoes of the Rainbow) 电影","author":"罗启锐","year":"2010","media":"电影","cat":"影视","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"社会机制；心理机制；时间机制","verb":"永利街旧楼楼梯与巷弄记录家庭日常、邻里互助和城市更新压力。","desc":"永利街旧楼的楼梯与巷弄连接家庭日常、邻里互助和街区变迁，人物在上下楼之间反复经历温情与失落。楼梯因此成为家庭记忆的容器，也把城市更新带来的不安具体写入日常通行","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":[]},{"code":"A-58","series":"A","name":"穆赫兰道 (Mulholland Drive)","author":"大卫·林奇（美国）电影","year":"2001","media":"电影","cat":"影视","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"Club Silencio与楼梯、走廊共同构成声音与记忆的幻觉结构，现实边界不断溶解。","desc":"《穆赫兰道》中的楼梯、走廊和 Club Silencio 共同连接声音幻觉与记忆片段，人物穿行时现实边界逐渐溶解。楼梯因此成为梦境失真的结构线，让身体在移动中失去稳定方向和心理支点。","dim":"","sub":"","link":"","src":"","theme":"迷宫与视错觉","imgs":[]},{"code":"A-59","series":"A","name":"《2001太空漫游》无重力阶梯","author":"斯坦利·库布里克","year":"1968年","media":"变型","cat":"影视","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；重力性；阈限性","mech":"身体机制；社会机制；视觉机制","verb":"人在失去上下参照的几何环路上漂浮、旋转和移动，感到方向、重力与身体边界被悬置。","desc":"《2001太空漫游》的无重力阶梯取消上下参照，人物沿几何环路漂浮移动，方向感与身体边界同时失效。楼梯因此不再通向某层，而成为让人失去重力秩序和空间确定性的实验场。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/2001%E5%A4%AA%E7%A9%BA%E6%BC%AB%E9%81%8A_(%E9%9B%BB%E5%BD%B1)","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/a-59-img1-2001-zero-gravity-stairs.webp"]},{"code":"B-01","series":"B","name":"圣玛利亚之阶 (Scala Sancta)","author":"罗马宗教建筑","year":"古典","media":"原型","cat":"建筑与空间","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"跪爬大理石阶梯，肉体痛苦转译为精神赎罪","desc":"传统认为，这是比拉多官邸的28级台阶，耶稣在被判死刑前曾走过的台阶。无数信徒来到罗马，跪著攀登这些台阶，为自己或已故亲人获得全大赦。这座朝圣地由苦难会会士负责守护，其中还保存著教宗的私人小堂，称为“至圣所”，内藏极具价值的圣髑。这里楼梯间是重力与身体痛苦的转译。信徒必须用双膝跪爬大理石台阶，将肉体的摩擦、酸痛与折磨，转化为洗涤罪孽的仪式。这里楼梯间被用作“肉体刑具”来“赎罪”。它利用台阶的连续阻碍，把原本平淡的垂直移动变成了长期的、有节奏的身体受难过程。","dim":"","sub":"楼梯间/楼梯之所以能承载这些概念，是因为楼梯本身具备三个核心物理属性： 1、重力对抗（需要消耗身体能量，产生疲惫与受难感）； 2、垂直方向（天与地、高与低、神圣与世俗的二元对立）； 3、线性时间性（必须一步一步跨越，无法瞬间抵达，产生时间的延伸与仪式的延迟）。","link":"https://www.vaticannews.va/zh/church/news/2025-03/scala-santa-sancta-sanctorum-rome-jubilee-pilgrims-hope.html","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-01-img1-scala-sancta.webp","楼梯间图片-webp格式/b-01-extra-scala-sancta-pilgrims.webp"]},{"code":"B-02","series":"B","name":"阿兹特克金字塔阶梯","author":"古玛雅建筑","year":"古典","media":"原型","cat":"建筑与空间","acts":["up","down","thru"],"actsRaw":["上升","下降","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制；视觉机制","verb":"垂直攀爬的血腥仪式感与人祭舞台","desc":"阶梯的顶端是祭坛（神坛）。战俘或祭品被沿着阶梯押送至顶端挖心，随后其尸体被顺着陡峭的台阶推下。尸体在全城人的仰望中沿着台阶滚落。陡峭的台阶放大了垂直高度带来的心理恐惧。仰视者在塔底显得无比渺小，而站在顶端的祭司与统治者则如同神明般掌控生死。尸体沿重力滚落的过程，直观地展示了“违抗神权/统治者的后果”。","dim":"","sub":"楼梯间在此处的 4 种“概念使用语法” 1、身体度量语法（如：圣玛利亚之阶、泰山十八盘、吴哥窟）：利用坡度与高差折磨身体，将疲惫转译为敬畏。 2、空间轴线语法（如：雅各天梯、乌尔大塔庙、帕伦克）：利用垂直方向连接神圣（天/地上）与世俗（地/地下）。 3、心理倒置语法（如：小丑台阶、搏击俱乐部、第三人）：利用向下/向上的方向选择，隐喻道德堕落、狂欢释怀或逃离规训。 4、时间节奏语法（如：波将金号、圣维特螺旋梯）：利用台阶的连续性与狭窄感，拉长或压缩人的时间感知。","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-02-img1-codex-magliabechiano.webp"]},{"code":"B-03","series":"B","name":"乌尔大塔庙 (Great Ziggurat of Ur)","author":"乌尔第三王朝营建｜类型：遗址｜国家/地区：伊拉克 济加尔","year":"约公元前2100年","media":"遗址","cat":"建筑与空间","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；社会机制；时间机制","verb":"层级台阶与坡道把城市抬升为神域，攀登本身就是接近天界与王权合法性的仪式。","desc":"台阶作为世俗与神域的分界线。巨大、高耸的台阶将建筑从平地拔起，迫使攀登者在漫长的上升中产生敬畏。阶梯被用作“人工制造的山岳”。通过巨型台阶的铺陈，楼梯成为了平原文明中唯一能制造“垂直神性”的工具。","dim":"","sub":"","link":"https://www.bbc.com/travel/article/20220822-the-ziggurat-of-ur-iraqs-answer-to-the-pyramids","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-03-img1-ziggurat-of-ur.webp"]},{"code":"B-04","series":"B","name":"帕伦克铭文神庙台阶 (Temple of the Inscriptions Staircase)","author":"帕卡尔大帝时期营建｜类型：遗址｜国家/地区：墨西哥 恰帕斯","year":"7世纪","media":"遗址","cat":"建筑与空间","acts":["up","down","thru"],"actsRaw":["上升","下降","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制","verb":"金字塔台基内部墓室与外部陡梯叠合，攀登、献祭和通往祖先世界的路径被压缩在同一条轴线上。","desc":"在1949年之前，考古学家普遍认为美洲金字塔与埃及金字塔不同，仅作为上层神庙的基座（即纯粹的“向上提升平台”）。然而，墨西哥考古学家阿尔贝托·鲁斯（Alberto Ruz Lhuillier）在神庙顶层的地板上发现了一块隐藏的石板，移开后揭示出了一条向金字塔内部下潜延伸的秘密暗梯。外部阶梯引导肉体向上接触神明，内部阶梯引导灵魂向下回归祖先。它将楼梯间彻底抽象为一座连接天界、人间与冥界的立体枢纽，证明了楼梯不仅能让人攀登，更能让人深潜。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-04-img1-palenque-inscriptions.webp"]},{"code":"B-05","series":"B","name":"佩加蒙大祭坛阶梯 (Pergamon Altar Staircase)","author":"欧迈尼斯二世时期营建｜类型：遗址／建筑｜国家/地区：土耳其 佩加蒙（现藏德国柏林）","year":"约公元前2世纪","media":"遗址／建筑","cat":"建筑与空间","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"宏阔阶梯作为祭坛正面的仪式舞台，使献祭、观看与城市权力在上升轴线上同时发生。","desc":"位于小亚细亚（今土耳其境内）、现藏于柏林佩加蒙博物馆的佩加蒙大祭坛（Pergamon Altar，约公元前2世纪），是希腊化时代建筑与雕塑艺术的最高峰。 与古典时期纯粹追求“内敛平衡”的帕特农神庙不同，佩加蒙大祭坛代表了希腊化帝国对于宏大叙事、戏剧性与视觉冲击的极致追求。宏伟的宽大阶梯不再是狭窄的通道，而是一个供大众围观、聚集的阶梯式剧场。楼梯间被用作“都市级别的公共仪式平台”。它模糊了“走道”与“广场”的界限，使身体的上升行为变成了帝国权力的视觉景观。","dim":"","sub":"","link":"https://www.smb.museum/museen-einrichtungen/antikensammlung/sammeln-forschen/3d-modell-des-pergamonaltars/","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-05-img1-pergamon-altar.webp"]},{"code":"B-07","series":"B","name":"圣维特大教堂南塔螺旋梯 (Great South Tower Spiral Staircase)","author":"彼得·帕尔莱日等｜类型：宗教空间｜国家/地区：捷克 布拉格","year":"14世纪起","media":"宗教空间","cat":"建筑与空间","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"身体机制；社会机制","verb":"狭窄旋梯沿塔心持续收束，攀登者穿过钟楼与城市天际线，身体劳动被转译为朝圣式上升。","desc":"布拉格圣维特大教堂（St. Vitus Cathedral）的大南塔（Great South Tower）拥有约 287 级台阶的窄小螺旋楼梯，是哥特式与文艺复兴建筑工程中的经典代表。极度收紧的石砌旋梯剥夺了水平视野，迫使身体专注于垂直方向的机械攀爬。楼梯间被用作“身体苦修的管道”。螺旋楼梯的盘旋感与幽闭感，将物理上的登高转化为一种内省式的宗教修行。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-07-img1-st-vitus-cathedral.webp"]},{"code":"B-08","series":"B","name":"布达拉宫 (Potala Palace)","author":"历代营建｜类型：宗教空间｜国家/地区：中国 西藏","year":"17世纪起重修","media":"宗教空间","cat":"建筑与空间","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"身体机制；社会机制；时间机制","verb":"依山而上的阶梯把宗教仪轨、身体劳累与空间等级结合在一起。","desc":"巨大垂直高差带来的身体屈服。漫长、白色的依山阶梯，使得任何接近者在未见法王之前，身体就已经极度疲惫。楼梯间被用作“权力威慑的物理过滤器”。它利用高海拔与陡峭台阶，将身体的累转化为对政教权力的本能敬畏。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-08-img1-potala-palace.webp"]},{"code":"B-09","series":"B","name":"婆罗浮屠 (Borobudur)","author":"夏连特拉王朝｜类型：宗教空间｜国家/地区：印度尼西亚 爪哇","year":"9世纪","media":"宗教空间","cat":"建筑与空间","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"阶梯把攀登与绕行结合，垂直上升对应宗教仪轨的层级。","desc":"位于印度尼西亚爪哇岛的婆罗浮屠（约公元8-9世纪建造），是世界上最大的大乘佛教建筑群。整座建筑没有内部房间，它本质上是一座用石块堆砌而成的巨型三维立体曼荼罗（Mandala）。婆罗浮屠的空间结构由下至上严格对应着大乘佛教的“三界”宇宙观，其核心机制是“顺时针绕行（Pradaksina）”与“垂直阶梯攀登”的结合。阶梯连接着欲界、色界、无色界的石雕回廊，攀登即是阅览佛法。台阶不仅是上下工具，更是分割不同精神层级、强制引导绕行方向的逻辑节点。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-09-img1-borobudur.webp"]},{"code":"B-10","series":"B","name":"特奥蒂瓦坎太阳金字塔 (Pyramid of the Sun, Teotihuacan)","author":"古特奥蒂瓦坎文明｜类型：遗址｜国家/地区：墨西哥","year":"约公元100—200年","media":"遗址","cat":"建筑与空间","acts":["up","down"],"actsRaw":["上升","下降"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；视觉机制","verb":"台阶作为通向神域和祭祀平台的仪式性攀登，身体上升与宇宙秩序绑定。","desc":"特奥蒂瓦坎太阳金字塔（Pyramid of the Sun, Teotihuacan） 建造于约公元2世纪的墨西哥谷地，是美洲最古老、规模最宏大的巨型金字塔建筑之一。 它是一个集宇宙观隐喻、天文观测、神权祭祀与全城景观统治于一体的巨型垂直建筑装置。台阶的高度差（Elevation Difference）天然创造了俯视与仰视的视角。太阳金字塔的正面大阶梯是面向全城完全敞开的。这种极度拉宽且陡峭的楼梯间形态，创造了一种“视线的不平等”——统治者站在顶端俯瞰全城，掌控全局；而底层的平民在仰望陡峭台阶时，由于透视缩角效应，顶端的人会被背景的天空无限放大，呈现出超越凡人的“神性”。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-10-img1-teotihuacan-sun-pyramid.webp"]},{"code":"B-11","series":"B","name":"吴哥窟天堂阶梯 (Angkor Wat Celestial Stairs)","author":"苏利耶跋摩二世时期营建｜类型：宗教空间｜国家/地区：柬埔寨 吴哥","year":"12世纪","media":"宗教空间","cat":"建筑与空间","acts":["up","down","thru"],"actsRaw":["上升","下降","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"陡峭阶梯通向主塔，攀登过程以身体危险强化神圣等级与朝圣体验。","desc":"用危险制造敬畏。接近70度的陡峭台阶迫使攀登者必须手脚并用（模仿动物姿态），在极度的坠落恐惧中体会神的不可侵犯。楼梯间被用作“身体姿态的强制矫正器”。它通过极其危险的坡度，剥夺了人类直立行走尊严，让人以最卑微的姿态接近顶端。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-11-img1-angkor-wat-stairs.webp"]},{"code":"B-12","series":"B","name":"泰山十八盘 (Eighteen Bends of Mount Tai)","author":"历代营建｜类型：景观｜国家/地区：中国 山东","year":"古代—当代","media":"景观","cat":"建筑与空间","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"连续陡峭石阶把朝山旅程转化为体力考验和精神升华，路径本身成为仪式。","desc":"古人将泰山视通天帝的圣山，历代帝王封禅与庶民朝圣皆沿此盘路向上。十八盘是跨越“人间”与“天界”的最难关隘。这是用身体的劳累来度量意志力的过程，与《但丁炼狱篇》的炼狱山高度契合——只有经历过“紧十八”的极限受难，冲出台阶踏入南天门的那一刻，眼前的云海与天地顿开才会带来绝无仅有的精神升华与解脱感。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/b-12-img1-mount-tai-eighteen-bends.webp"]},{"code":"B-13","series":"B","name":"19世纪欧洲豪宅“仆人梯”","author":"建筑史","year":"19世纪","media":"原型","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；可见性；压缩性","mech":"身体机制；社会机制","verb":"墙体内部极窄木梯，确保仆人劳作在视线中隐形","desc":"这是建筑上的社会学隔离。通过将仆人动线隐藏于墙体内部的窄梯中，实现“仆人劳作但不可被看见”的阶级秩序。楼梯间被用作“隐形阶级的物理血管”。它在同一栋建筑内部制造了两个互不干扰的平行宇宙，定义了世俗权力对劳工身体的绝对排斥。","dim":"","sub":"阶级隔断与权力秩序","link":"https://www.reddit.com/r/crazystairs/comments/1gm3h1m/18th_century_servant_stairs/","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-13-img1-servant-stairs.webp"]},{"code":"B-14","series":"B","name":"白金汉宫大楼梯 (Grand Staircase, Buckingham Palace)","author":"约翰·纳什等｜类型：建筑｜国家/地区：英国 伦敦","year":"19世纪","media":"建筑","cat":"建筑与空间","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"宽阔而受控的上升序列把宾客暴露在肖像与王室礼仪中，阶层差异被仪式化为可见的垂直秩序。","desc":"这是将历史与王室合法性视觉化。宽阔受控的上升曲线，迫使宾客在攀登时暴露在两侧历代君主的肖像凝视之下。楼梯间被用作“政治合法性的走秀台”。它将简单的垂直移动包装为一场受人瞩目的国家级仪式。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-14-img1-buckingham-palace-staircase.webp"]},{"code":"B-15","series":"B","name":"卡塞塔王宫主楼梯 (Royal Palace of Caserta Grand Staircase)","author":"路易吉·万维泰利｜类型：建筑｜国家/地区：意大利 卡塞塔","year":"18世纪","media":"建筑","cat":"建筑与空间","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；社会机制；心理机制；时间机制；视觉机制","verb":"连续坡道与阶梯把访客缓缓抬升至王座前，空间高度与仪式节奏共同制造绝对权力的威压。","desc":"巨大的双向大理石阶梯缓缓抬升，让访客在漫长的行走中感受到统治者的不可动摇。楼梯间被用于制造空间崇高感（Sublime。它利用巨大的尺度差，让人类个体在重力与权力的双重作用下感到自我的渺小。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-15-img1-caserta-palace-staircase.webp"]},{"code":"B-16","series":"B","name":"威尼斯叹息桥与监狱阶梯 (Bridge of Sighs)","author":"安东尼奥·孔蒂诺等｜类型：建筑｜国家/地区：意大利 威尼斯","year":"17世纪","media":"建筑","cat":"建筑与空间","acts":["down","thru"],"actsRaw":["下降","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性；压缩性","mech":"社会机制；心理机制；视觉机制","verb":"犯人穿过封闭桥体、向下望见最后风景，跨越水道与阶梯的路径把审判、窥视和告别压缩为瞬间。","desc":"连接总督府与监狱的封闭式石桥及内部阶梯，两侧为巴洛克风格的石雕与极小的格子石窗，空间狭窄密闭，具有强烈的仪式感与压迫感。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-16-img1-bridge-of-sighs.webp"]},{"code":"B-17","series":"B","name":"阿姆斯特丹红灯区运河屋楼梯 (Amsterdam Canal House Stairways)","author":"城市历史建筑群｜类型：城市空间｜国家/地区：荷兰 阿姆斯特丹","year":"17世纪起","media":"城市空间","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"狭窄陡梯连接橱窗、居所与后台，公共欲望和私人生活通过一扇门与一段楼梯互相渗透。","desc":"因历史土地税按开间宽度征收，运河屋极度狭窄且向纵深发展。室内楼梯坡度极陡（常达 50°–60°），踏步窄、转折急，形成了极具特征的极狭垂直空间。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-17-img1-amsterdam-canal-house-stairs.webp"]},{"code":"B-18","series":"B","name":"香波堡双螺旋楼梯 (Château de Chambord Staircase)","author":"达·芬奇（传）","year":"1519","media":"变型","cat":"建筑与空间","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；可见性","mech":"心理机制；视觉机制","verb":"两条螺旋互不相遇，使用者可以互相看见却永不相逢，是空间关系的经典实验。","desc":"两条阶梯围绕中间一颗空心的圆柱，从直径与圆周相交的两个位置点开始，螺旋上升。如果两个人同时从两个楼梯上楼，双方会多次看到对方，但却永远不会在阶梯上相遇。人们在达芬奇的手稿中发现了如出一辙的设计，并由此推断双螺旋阶梯是他的设计作品。有人认为，这个设计是为了防止国王的情妇们在楼梯上撞见而造成尴尬和争执。甚至最初的设计可能是一个四螺旋阶梯，把每层分隔成各自独立的四个套房。也就是说，每个套房只能通过自己的那条阶梯到达。那住在不同套房里的情妇们就很难碰见，国王也就可以少花些精力来处理她们间的矛盾了。另一种观点认为，这是一种源于军事用途的设计：为保证一座防御塔中的士兵不至于被敌军收买而全部叛变，让他们从彼此不通的路径进入防御位置。这样就在战时防止整个塔楼失去防御功能。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E9%A6%99%E6%B3%A2%E5%B0%94%E5%9F%8E%E5%A0%A1#%E5%8F%8C%E8%9E%BA%E6%97%8B%E9%98%B6%E6%A2%AF","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-18-img1-chambord-double-helix.webp","楼梯间图片-webp格式/b-18-img2-chambord-staircase-vault.webp"]},{"code":"B-19","series":"B","name":"梵蒂冈博物馆双螺旋坡道 (Vatican Museums Double Ramp)","author":"朱塞佩·莫莫","year":"1932","media":"变型","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"视觉机制","verb":"双螺旋坡道上下分行，把垂直交通组织成互不干扰的双向流线。","desc":"布拉曼特楼梯由内侧的36根花岗岩柱支撑。这些柱子的直径自上而下逐渐减小（大致沿楼梯高度减半，但高度基本保持不变），营造出一种自然的透视效果，使楼梯显得更加轻盈。其关键特色在于五种古典柱式的流畅衔接，随着螺旋楼梯的每一次旋转而变化：托斯卡纳柱式（底部）、多立克柱式、爱奥尼柱式、科林斯柱式和混合柱式（顶部）。这种层叠式的运用，将文艺复兴时期对古典建筑的精湛技艺融于一体，构成了一个连续而“有机”的结构。","dim":"","sub":"","link":"https://en.wikipedia.org/wiki/Bramante_Staircase","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-19-img1-vatican-spiral-ramp.webp","楼梯间图片-webp格式/b-19-img2-vatican-spiral-ramp-top.webp"]},{"code":"B-20","series":"B","name":"鹿特丹立体方块屋 (Cube Houses)","author":"皮特·布洛姆","year":"1984","media":"变型","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；压缩性","mech":"社会机制；视觉机制","verb":"倾斜立方体把楼梯压缩为连接非正交房间的支点，日常居住变成一场持续的空间校正。","desc":"鹿特丹立体方块屋的楼梯间是皮特·布洛姆设计中承载多重意象的核心空间：从建筑结构看，六边形柱体中的螺旋楼梯与立方体45度倾斜角度呼应，既是连接三层异型空间的实用通道，也是打破常规垂直空间的设计亮点；从理念表达看，楼梯作为“城市森林”构想的一部分，将每座倾斜立方体比作“树冠”，楼梯则是从“树干”（底层过街平台）进入“树冠”的路径，串联起“城市树屋”的整体意象；从空间功能看，连接各住宅单元的二层过街平台楼梯，创造出曲折连续的公共交流空间，让楼梯成为居住者与城市互动的纽带，既体现了布洛姆对非常规建筑形态的探索，也通过楼梯的特殊设计，模糊了私人住宅与公共空间的边界，成为鹿特丹“城市生活”理念的具象化载体。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-20-img1-cube-houses-rotterdam.webp"]},{"code":"B-21","series":"B","name":"温彻斯特神秘屋阶梯 (Winchester Mystery House)","author":"莎拉·温彻斯特主持营建","year":"1884—1922","media":"建筑","cat":"建筑与空间","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"社会机制；心理机制；时间机制","verb":"通向天花板、忽然中断或反复折返的楼梯把持续施工变成驱鬼仪式，住宅在时间中自我吞食。","desc":"温彻斯特神秘屋里遍布的怪诞阶梯是屋主莎拉被亡魂诅咒裹挟的执念具象：大量不通向任何出口、半途折返或是踩完便直接撞墙/坠向地面的反常楼梯，根本不符合正常通行逻辑，它们是莎拉为迷惑越战与枪械亡魂、打断它们追踪路径刻意搭建的迷宫核心，也把她一生无法摆脱的愧疚与生存恐惧，全部封进了这些永远走不到头的台阶里，让整栋宅邸成了一座用错乱楼梯铺就的、永远在自我延伸的心理囚笼。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E6%BA%AB%E5%BE%B9%E6%96%AF%E7%89%B9%E7%A5%9E%E7%A5%95%E5%B1%8B","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/b-21-img1-winchester-mystery-stairs.webp"]},{"code":"B-22","series":"B","name":"24层没电梯白象街居","author":"渝中区居民","year":"当代","media":"原型","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"底层社区最后的自留地与垂直体力磨难","desc":"居民在楼梯间的日常照面频率反而高于有电梯公寓，邻居关系也更密切。无电梯让爬楼梯成为一种强制性社交场景，这里发生的是被迫的、非正式的邻里互动。","dim":"日常与痕迹 —— 烟火、记忆与感官容器","sub":"弄堂众生与公共性挤压","link":"https://www.xiaohongshu.com/discovery/item/6a684b5c0000000001003ca2?source=webshare&xhsshare=pc_web&xsec_token=ABkFthW57aptXt16lcYZsc_q2XewB428NXVKuXib0C8ro=&xsec_source=pc_share","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-22-img1.webp"]},{"code":"B-23","series":"B","name":"九龙寨城“迷宫梯井” / 九龙寨城（影像记录） (Kowloon Walled City)","author":"—｜类型：聚落｜国家/地区：中国 香港","year":"1980s / 1993年拆除","media":"聚落","cat":"建筑与空间","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；可见性；压缩性","mech":"社会机制；视觉机制","verb":"无规划蔓延的阴暗梯井，底层居民生存管道,极端密集的楼梯与巷道记录了一种已被抹除的高密度居住状态。","desc":"城寨内部只有3部电梯。居民为了出行方便，私自挖通了相邻大厦的墙壁、架设了无数纵横交错的空中走廊和楼梯。这种极端有机的连接，使得居民可以从城寨的一端，通过复杂的“迷宫梯井”和空中走道直接走到另一端，中途完全不需要下到地面。","dim":"","sub":"","link":"https://www.archiposition.com/items/092a667dba","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/b-23-img1-kowloon-walled-city-stairs.webp","楼梯间图片-webp格式/b-23-img2-kowloon-walled-city-section.webp"]},{"code":"B-24","series":"B","name":"休息/小广告/权属模糊梯间","author":"打工人/学生/住户","year":"当代","media":"变型","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性","mech":"社会机制；时间机制","verb":"办公楼/公共建筑中权属模糊的灰色避难所","desc":"（原表未提供单独解释说明）","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-24-img1.webp","楼梯间图片-webp格式/b-24-img2.webp","楼梯间图片-webp格式/b-24-img3.webp"]},{"code":"B-25","series":"B","name":"楼梯间“小憩者与抽烟者”","author":"都市社会学","year":"当代","media":"变型","cat":"建筑与空间","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；社会机制；心理机制","verb":"人以躲避监控、短暂停留和情绪宣泄来偷回身体自主，在楼梯间感到既松弛又警觉。","desc":"该条中的楼梯间是摄像头难以覆盖、又不等同于私人住宅的半公共缝隙，人可以在上下楼途中停下抽烟、发呆或宣泄情绪。楼梯间因此不只是一条通行路径，而是把人从被监视状态中短暂释放出来的非正式缓冲地带。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-25-img1-stairwell-rest-smokers.webp"]},{"code":"B-26","series":"B","name":"马赛公寓 (Unité d'Habitation)","author":"勒·柯布西耶（法国 马赛）","year":"1952","media":"建筑","cat":"建筑与空间","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；阈限性","mech":"社会机制；时间机制","verb":"内部街道与楼梯共同承担垂直交通，居民日常上下楼、相遇与停留构成住宅集体的公共生活。","desc":"马赛公寓的楼梯与内部街道共同承担垂直交通，居民在上下楼、停留和偶遇中形成邻里接触。楼梯因此把私人住宅之间的公共生活叠加到行进过程中，使垂直通行成为集合住宅社会关系的生成器。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":[]},{"code":"B-27","series":"B","name":"美荷楼 (Mei Ho House)","author":"香港房屋委员会","year":"1954","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；压缩性","mech":"社会机制","verb":"公共楼梯与走廊承载高密度居住中的通行、串门与晾晒，成为高密度生活的空间载体","desc":"美荷楼的公共楼梯与走廊连接高密度的住户，通行、串门、晾晒和照看都在同一垂直界面上发生。楼梯间因此成为私密生活向外溢出的共享客厅，既放大拥挤，也支撑邻里互助和社区认同。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":[]},{"code":"B-28","series":"B","name":"蓬皮杜中心 (Centre Pompidou)","author":"伦佐·皮亚诺 & 理查德·罗杰斯（法国 巴黎）","year":"1977","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性；压缩性","mech":"社会机制；视觉机制","verb":"外挂自动扶梯与楼梯把大量人流暴露在立面，公共通行成为建筑表演的一部分。","desc":"蓬皮杜中心的外挂楼梯与扶梯把内部人流直接暴露在城市立面上，移动者既经过空间，也成为被观看的景观。楼梯因此从建筑内部的交通设施转化为城市表演装置，使通行、展示和公共性在同一垂直动线上发生。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-28-img1-centre-pompidou.webp"]},{"code":"B-29","series":"B","name":"栖息地67 (Habitat 67)","author":"摩西·萨夫迪（加拿大 蒙特利尔）","year":"1967","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性；压缩性","mech":"社会机制","verb":"堆叠住宅模块以室外楼梯和平台连接各户，在密集居住中重新分配公共与私密。","desc":"Habitat 67 的室外楼梯和平台把堆叠模块逐户连接，住户在归家、相遇和远望中重新划分公共与私密。楼梯因此成为模块住宅的社会骨架，让密集居住既有隔离，也保留可协商的邻里接触。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-29-img1-habitat-67.webp","楼梯间图片-webp格式/b-29-img2-habitat-67.webp"]},{"code":"B-30","series":"B","name":"普里皮亚季废弃建筑楼梯间 (Pripyat Stairwells)","author":"乌克兰 普里皮亚季","year":"约1970年代／1986年后废弃","media":"遗迹","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性","mech":"身体机制；时间机制","verb":"楼梯间被植物与积水接管，日常空间转为废墟状态，时间与自然成为主角。","desc":"废弃建筑的楼梯被植物、积水和时间接管，人的行走逐渐退场，楼梯表面则不断被侵蚀和覆盖。楼梯因此成为衰败状态的剖面，让自然复归、时间流逝与人类缺席在同一垂直空间中显形。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-30-img1-pripyat-stairwell.webp"]},{"code":"B-31","series":"B","name":"布里昂家族墓园 (Brion Cemetery)","author":"卡洛·斯卡帕（意大利 特雷维索）","year":"1969—1978","media":"景观","cat":"建筑与空间","acts":["down","stay"],"actsRaw":["下降","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"水渠、台阶与下沉路径把时间、死亡与记忆组织成连续的步行仪式。","desc":"布里昂墓园的水渠、台阶和下沉路径把步行组织为连续仪式，访客在转折和下行中逐渐接近死亡与记忆。楼梯因此成为时间被身体经历的路径，使景观中的每一步都带有仪式性的心理重量。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-31-img1-brion-cemetery.webp"]},{"code":"B-32","series":"B","name":"越战纪念碑 (Vietnam Veterans Memorial)","author":"林璎 （美国 华盛顿）","year":"1982","media":"纪念碑","cat":"建筑与空间","acts":["down"],"actsRaw":["下降"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"下沉的黑色墙面向下引导，用行走的长度度量时间与哀悼。","desc":"越战纪念碑的黑色墙面沿下沉路径引导身体与视线，访客在行走、触摸和凝视名字时不断接近哀悼。楼梯因此把记忆转化为身体下沉的长度，使失去、时间和悲伤在垂直落差中被度量。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":[]},{"code":"B-33","series":"B","name":"古堡博物馆楼梯 (Castelvecchio Stairs)","author":"卡洛·斯卡帕（意大利 维罗纳）","year":"1959—1973","media":"建筑","cat":"建筑与空间","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；连续重复性；可见性","mech":"心理机制；时间机制；视觉机制","verb":"楼梯与展品的连续编排把历史建筑的改造写成时间的叙事。","desc":"古堡博物馆的楼梯与展品被连续编排，参观者在移动中不断对照历史层叠和改造痕迹。楼梯因此成为时间叙事的空间装置，让建筑历史不只被观看，而是沿一条行进路径被逐层阅读。","dim":"","sub":"","link":"https://archiviocarloscarpa.it/en/","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-33-img1-castelvecchio-stairs.webp"]},{"code":"B-34","series":"B","name":"路易斯·巴拉甘住宅楼梯 (Casa Luis Barragán Staircase)","author":"路易斯·巴拉甘（墨西哥 墨西哥城）","year":"1948","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；可见性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"楼梯的彩色墙面与顶部光线制造私密、静谧和记忆性的空间体验。","desc":"路易斯·巴拉甘住宅的彩色墙面与顶部光线塑造楼梯的私密氛围，居住者在上下移动时被光影包裹。楼梯因此成为静谧和记忆体验的发生器，使日常垂直通行转化为带有身体温度的空间感知","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-34-img1-casa-barragan-stairs.webp","楼梯间图片-webp格式/b-34-img2-casa-barragan-stairs.webp"]},{"code":"B-35","series":"B","name":"勃拉芒介双螺旋楼梯","author":"多纳托·布拉曼特","year":"1505年","media":"原型","cat":"建筑与空间","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"人与牲畜沿双螺旋坡道分流上行，在严密秩序中体验互不干扰又同步运动的等级关系。","desc":"勃拉芒介双螺旋楼梯把人与牲畜分流在同一几何秩序中，身体沿不同螺旋同步上行而互不干扰。楼梯因此成为等级秩序的训练装置，使空间组织、身体节奏和社会关系彼此对应。螺旋分流方式把秩序写入身体，使楼梯同时体现效率、规训与等级。","dim":"解构与重构 —— 形式、材料与概念变形","sub":"秩序、几何与重力解构","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-35-img1-bramante-staircase.webp"]},{"code":"B-36","series":"B","name":"蜂巢与蚁穴垂直通道","author":"昆虫建筑学","year":"自然界","media":"变型","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性","mech":"社会机制","verb":"非人类物种在垂直维度上的生存与集群逻辑","desc":"蜂巢和蚁穴的垂直通道支持非人生命的筑巢、迁徙和集群协作，通行路径本身就是生存系统的一部分。楼梯在此被还原为物种秩序的器官，让人重新理解垂直连接不只属于人类建筑。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-36-img1.webp"]},{"code":"B-37","series":"B","name":"解构主义“断裂楼梯”","author":"彼得·艾森曼","year":"当代","media":"变型","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；可见性","mech":"社会机制；心理机制","verb":"观者面对连接不到楼层的断梯，在错位、悬空和无法抵达中体验建筑语言的自我质疑。","desc":"解构主义断裂楼梯无法连接任何楼层，观者面对错位、悬空和不可抵达的结构关系。楼梯因此成为建筑自我批判的语言，使功能失效本身转化为对秩序、路径和目的的质疑。它迫使观者面对无法抵达的空间，并把稳定路径转化为断裂的心理经验。","dim":"","sub":"","link":"解构主义的“破碎楼梯”是一种建筑设计理念，旨在打破传统楼梯的线性规则。它不再是楼层之间可预测、有序的连接，而是被视为一个极具雕塑感、不稳定且富有表现力的中心点。https://en.wikipedia.org/wiki/Deconstructivism(https://en.wikipedia.org/wiki/Deconstructivism)(https://en.wikipedia.org/wiki/Deconstructivism(https://en.wikipedia.org/wiki/Deconstructivism))","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-37-img1-deconstructivism-broken-stairs.webp"]},{"code":"B-38","series":"B","name":"DNA 双螺旋、植物螺旋叶序、巨人之路玄武岩阶梯。","author":"","year":"","media":"","cat":"建筑与空间","acts":["up","stay"],"actsRaw":["上升","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"自然界的螺旋、分叉与节律被转译为向上生长的路径，使楼梯成为生命秩序的可视化模型。","desc":"DNA 双螺旋、植物螺旋叶序和巨人之路玄武岩阶梯把自然生长转译为节律化路径，楼梯获得类似生命结构的形式。楼梯因此成为生命几何的可视化模型，让分形、重复和向上生长的自然秩序被身体感知。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-38-img1-the DNA double helix.webp"]},{"code":"B-39","series":"B","name":"古根海姆博物馆 (Solomon R. Guggenheim Museum)","author":"弗兰克·劳埃德·赖特（美国 纽约）","year":"1959","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"连续螺旋坡道取代楼梯，观众沿环廊行走观展，通行、观看与社交合并为一种连续行为。","desc":"古根海姆博物馆的连续螺旋坡道取代传统楼梯，观众沿环廊行走、观看并不断遇见其他参观者。楼梯因此把通行、展览和社交合并为一条连续路径，使集体运动本身成为博物馆体验的主体。","dim":"","sub":"","link":"介绍官网：https://www.guggenheim.org/teaching-materials/the-architecture-of-the-solomon-r-guggenheim-museum/the-guggenheim-museum-on-the-inside(https://www.guggenheim.org/teaching-materials/the-architecture-of-the-solomon-r-guggenheim-museum/the-guggenheim-museum-on-the-inside)(https://www.guggenheim.org/teaching-materials/the-architecture-of-the-solomon-r-guggenheim-museum/the-guggenheim-museum-on-the-inside(https://www.guggenheim.org/teaching-materials/the-architecture-of-the-solomon-r-guggenheim-museum/the-guggenheim-museum-on-the-inside))","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-39-img1-guggenheim-museum.webp"]},{"code":"B-40","series":"B","name":"罗马斗兽场 (Colosseum)","author":"弗拉维王朝（意大利 罗马）","year":"公元80年","media":"遗迹","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性；压缩性","mech":"社会机制；视觉机制","verb":"多层看台的疏散楼梯与拱廊共同构成古代最成熟的垂直人流系统。","desc":"罗马斗兽场的多层楼梯与拱廊共同组织观众快速进出和疏散，人流要在拥挤、等级与安全之间保持效率。楼梯因此成为古代最成熟的垂直人流系统之一，直接决定观看秩序和公共安全","dim":"","sub":"","link":"https://en.wikipedia.org/wiki/Colosseum","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-40-img1-colosseum.webp","楼梯间图片-webp格式/b-40-img2-colosseum.webp"]},{"code":"B-41","series":"B","name":"劳伦齐阿纳图书馆前厅楼梯 (Ricetto, Laurentian Library)","author":"米开朗基罗（意大利 佛罗伦萨）","year":"1524—1559","media":"室内","cat":"建筑与空间","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性；可见性","mech":"身体机制；视觉机制","verb":"凸形踏步、三段式梯段与流线型栏墙把楼梯变成雕塑性的空间主角。","desc":"劳伦齐阿纳图书馆的凸形踏步、三段式梯段和流线栏墙主动牵引身体，使用者在上行时不断调整姿态和视线。楼梯因此不只是到达楼层的工具，而成为支配空间构图与身体感受的雕塑主角。","dim":"","sub":"","link":"https://www.bmlonline.it/en/settore-monumentale/","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-41-img1-laurentian-library-ricetto.webp"]},{"code":"B-42","series":"B","name":"圣家族大教堂螺旋楼梯 (Sagrada Família Spiral Stairs)","author":"安东尼·高迪（西班牙 巴塞罗那）","year":"1882年起","media":"宗教空间","cat":"建筑与空间","acts":["up","stay"],"actsRaw":["上升","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制；视觉机制","verb":"螺旋楼梯向上盘旋收缩，把攀登写成向天空的连续运动","desc":"圣家族大教堂的螺旋楼梯向上盘旋并收束，攀登者在连续旋转中感到自身朝向天空不断逼近。楼梯因此把宗教升华变成身体运动，使向上攀登成为从地面到神圣秩序的象征过程。楼梯越向上越收窄，身体的旋转、眩晕和仰望共同强化宗教性的超越感。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-42-img1-sagrada-familia-spiral.webp"]},{"code":"B-43","series":"B","name":"书山图书馆 (Book Mountain)","author":"MVRDV（荷兰 斯派克尼瑟）","year":"2012","media":"建筑","cat":"建筑与空间","acts":["up","stay","thru"],"actsRaw":["上升","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；社会机制","verb":"金字塔式的阶梯书架把通行与阅读合并为连续的城市景观。","desc":"书山图书馆的金字塔式阶梯书架把取阅、行走和停留合并，读者沿楼梯状地形移动时不断接近书籍与城市视野。楼梯因此成为阅读的路径，让垂直通行本身转化为可攀登的公共景观。","dim":"","sub":"","link":"https://www.mvrdv.com/projects/126/book-mountain","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-43-img1-book-mountain.webp"]},{"code":"B-44","series":"B","name":"孟加拉国国民议会 (Sangsad Bhaban)ac","author":"路易·康（孟加拉国 达卡）","year":"1982","media":"建筑","cat":"建筑与空间","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"巨型几何体与楼梯共同构成纪念碑式的结构与空间。","desc":"孟加拉国国民议会的巨型几何体与楼梯共同构成纪念性尺度，人在其中上下移动时不断被权力和秩序重新丈量。楼梯因此成为身体尺度与宏大结构之间的中介，放大敬畏和秩序感。楼梯以重复的几何节奏连接不同尺度，使人既感到宏伟，也感到自身被秩序吸纳。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-44-img1-sangsad-bhaban.webp"]},{"code":"B-45","series":"B","name":"包豪斯德绍校舍楼梯 (Bauhaus Dessau Staircase)","author":"瓦尔特·格罗皮乌斯（德国 德绍）","year":"1926","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性","mech":"社会机制；视觉机制","verb":"玻璃幕墙后的楼梯把垂直交通转化为现代工业秩序的透明展示。","desc":"包豪斯德绍校舍的楼梯暴露在玻璃幕墙之后，师生上下移动时，垂直交通成为可被外部观看的现代秩序。楼梯因此成为工业透明性的展示界面，使结构、动线和教育理念同时可见。楼梯的透明暴露强化观看关系，使内部运动同时成为教学秩序和公共形象的展示。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-45-img1-bauhaus-dessau-stairs.webp"]},{"code":"B-46","series":"B","name":"MAXXI国家当代美术馆楼梯 (MAXXI National Museum of 21st Century Arts Stairs)","author":"扎哈·哈迪德（意大利 罗马）","year":"2010","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"社会机制；视觉机制","verb":"连续弯折的楼梯与坡道打破楼层界限，将运动本身组织为展览空间。","desc":"MAXXI 的连续弯折楼梯与坡道打破楼层边界，观众在行进、转向和观看中不断发现新的空间关系。楼梯因此把运动本身组织为展览，使路径不再是到达的手段，而是作品的核心内容。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E5%9B%BD%E7%AB%8B%E4%BA%8C%E5%8D%81%E4%B8%80%E4%B8%96%E7%BA%AA%E8%89%BA%E6%9C%AF%E5%8D%9A%E7%89%A9%E9%A6%86","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-46-img1-maxxi-stairs.webp"]},{"code":"B-47","series":"B","name":"劳力士学习中心坡道与台阶 (Rolex Learning Center Ramps and Steps)","author":"SANAA（瑞士 洛桑）","year":"2010","media":"建筑","cat":"建筑与空间","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制","verb":"起伏楼板中的缓坡和台阶消解传统楼层等级，形成连续的地景式通行。","desc":"劳力士学习中心的楼梯式缓坡与台阶嵌入起伏楼板，使用者在漫步、停留和相遇中感到楼层等级被不断消解。楼梯因此成为地景式通行的连续界面，让身体在无明确上下的空间中获得开放感。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-47-img1-rolex-learning-center.webp"]},{"code":"B-48","series":"B","name":"“消失的阶梯” (Moses Bridge)","author":"RO&AD 事务所","year":"当代","media":"变型","cat":"建筑与空间","acts":["up","down","thru"],"actsRaw":["上升","下降","穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；可见性","mech":"身体机制；视觉机制","verb":"人沿切入水下的阶梯没入又露出，以身体暂时消失在水面下的方式颠覆跨越的直觉。","desc":"Moses Bridge 的阶梯切入水面以下，人行走时身体短暂没入水中又重新出现。楼梯因此用不可见的跨越颠覆抬升和下降的直觉，让水的遮挡成为空间体验的一部分。人在没入与露出的交替中失去完整视线，楼梯因此把跨越行为转化为带有消失感的空间体验。","dim":"","sub":"","link":"https://www.archdaily.com/184921/moses-bridge-road-architecten","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-48-img1-moses-bridge.webp"]},{"code":"B-49","series":"B","name":"波尔多住宅 (Maison à Bordeaux)","author":"OMA（法国 波尔多）","year":"1998","media":"建筑","cat":"建筑与空间","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；连续重复性","mech":"视觉机制","verb":"中央升降平台取代楼梯，把垂直运动变成可以移动的空间装置。","desc":"波尔多住宅用中央升降平台取代固定楼梯，居住者在垂直方向上移动的是一个可变空间，而非简单经过一段路径。楼梯经验因此被机械化和空间化，使垂直移动同时关联无障碍、自由与居住控制。","dim":"","sub":"","link":"https://archeyes.com/maison-house-bordeaux-oma/(https://archeyes.com/maison-house-bordeaux-oma/)","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-49-img1-maison-a-bordeaux.webp"]},{"code":"B-50","series":"B","name":"第三国际纪念塔 (Tatlin's Tower)","author":"弗拉基米尔·塔特林（俄国）","year":"1919","media":"雕塑","cat":"建筑与空间","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性；可见性；压缩性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"螺旋上升的结构把楼梯写成革命与未来的象征。","desc":"第三国际纪念塔的螺旋上升结构把楼梯写成革命与未来的象征，观者仰望时感受到持续向上的政治激情。楼梯因此超越交通功能，成为构成主义理想和未建成未来的空间宣言。它把身体运动、政治象征和未来想象压缩在同一上升结构中，使楼梯成为革命叙事的物质载体。","dim":"","sub":"","link":"https://zh.wikipedia.org/zh-cn/%E5%A1%94%E7%89%B9%E6%9E%97%E5%A1%94","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/b-50-img1.webp"]},{"code":"B-51","series":"B","name":"新巴比伦 (New Babylon)","author":"康斯坦特·纽文惠斯（荷兰）","year":"1956—1974","media":"装置","cat":"建筑与空间","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性","mech":"社会机制；心理机制","verb":"层叠的空间结构与可移动的楼梯把游牧生活写成建筑的连续地形。","desc":"新巴比伦以层叠结构和可移动楼梯连接游牧生活，居民可以不断改道、停留和重新组织日常路径。楼梯因此成为可变社会的连续地形，让空间流动直接对应自由、临时和反固定化的心理状态。","dim":"","sub":"","link":"https://www.atlasobscura.com/articles/new-babylon-future-cities-constant-nieuwenhuys","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-51-img1.webp","楼梯间图片-webp格式/b-51-img2.webp"]},{"code":"B-52","series":"B","name":"曼哈顿手稿 (The Manhattan Transcripts)","author":"伯纳德·屈米（美国）","year":"1981","media":"图绘／观念","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；可见性","mech":"身体机制；时间机制；视觉机制","verb":"用照片、平面与动作图解把事件与空间关系分离，楼梯成为运动轨迹的载体。","desc":"曼哈顿手稿把照片、平面和动作图解分离，楼梯成为身体运动发生和事件被标记的轨迹载体。楼梯因此不再只是结构物，而是阅读事件、身体和空间关系的图解界面。楼梯上的每一步都连接动作与事件，使空间关系通过身体轨迹被重新解读。","dim":"","sub":"","link":"https://www.moma.org/collection/works/46","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-52-img1.webp","楼梯间图片-webp格式/b-52-img2.webp"]},{"code":"B-53","series":"B","name":"House NA 阶梯住宅 (House NA)","author":"藤本壮介（日本 东京）","year":"2011","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；压缩性","mech":"视觉机制","verb":"多层平台以台阶和梯子代替封闭房间，使家具、通行与生活边界同时消隐。","desc":"House NA 以多层平台、台阶和梯子代替封闭房间，居住者在穿行、坐下和睡觉之间不断转换生活状态。楼梯因此消解了家具、通行和私密卧室的边界，使居住成为连续的开放体验。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/b-53-img1-house-na.webp","楼梯间图片-webp格式/b-53-img2-house-na.webp"]},{"code":"B-54","series":"B","name":"扭桥美术馆 (The Twist)","author":"BIG – Bjarke Ingels Group（挪威 耶夫纳克尔）","year":"2019","media":"建筑","cat":"建筑与空间","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；视觉机制","verb":"扭转的桥体将通行、展览与景观连续扭合，楼梯式路径成为建筑结构的可感知变形。","desc":"The Twist 的扭转桥体把通行、展览和景观连续扭合，访客沿楼梯式路径穿行时，身体直接感知结构的变形。楼梯因此成为可被身体阅读的结构变形，使内外、上下与观看关系同时被重写。","dim":"","sub":"","link":"https://www.stairs-siller.co.uk/all-stair-models/the-twist-by-big-architects","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/b-54-img1-the-twist-museum.webp","楼梯间图片-webp格式/b-54-img2-the-twist-museum.webp"]},{"code":"C-01","series":"C","name":"《海景》刀刃阶梯","author":"玛丽亚·阿布拉莫维奇","year":"2002年","media":"变型","cat":"视觉艺术","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；可见性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"将“上升”异化为无法企及的绝对肉体伤害","desc":"《海景》（The House with the Ocean View，2002）是行为艺术之母玛莉娜·阿布拉莫维奇（Marina Abramović）最著名的代表作之一。 在纽约 Sean Kelly 画廊中，阿布拉莫维奇构建了三个悬挂在半空中的无门房间，她在其中禁食、禁言生活了 12 天。而连接这三个空中房间与地面画廊展厅（即观众所在世俗世界）的唯一通道，是三架木梯——但梯子的每一级踏步，都被替换为了刃口朝上的巨大肉刽刀（Meat Knives）。这是异化的攀登。将原本用于辅助攀爬的踏步换成锋利的刀刃，直接中断了“上升=救赎”的传统叙事。楼梯间被用作“愿望的暴力屏障”。它保留了楼梯“诱惑人向上”的视觉形态，却通过材质阻断了身体的接触，暴露出攀登背后的残酷本质。","dim":"","sub":"","link":"https://www.moma.org/audio/playlist/243/3129","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/c-01-img1-abramovic-ladder-room.webp","楼梯间图片-webp格式/c-01-img2-abramovic-ladder.webp"]},{"code":"C-02","series":"C","name":"Dancers Ascending a Staircase","author":"埃德加·德加","year":"约1880年","media":"变型","cat":"视觉艺术","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"公共演出与私密休息在井道平台上的短暂交叠","desc":"对女性身体劳动的去神圣化窥视。印象派视角捕捉芭蕾舞者在楼梯间休息、调整姿态的非正式瞬间，揭示舞台下的真实肉体。楼梯间被用作“舞台与后台之间的防备空窗区”。台阶的几何结构切断了舞者的身体姿态，使其暴露于画家的解剖式凝视下。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/c-02-img1-degas-dancers-staircase.webp"]},{"code":"C-03","series":"C","name":"《下楼梯的裸女 No. 2》 / 下楼的裸女二号 (Nude Descending a Staircase, No. 2)","author":"马塞尔·杜尚｜类型：绘画｜国家/地区：法国／美国","year":"1912年","media":"绘画","cat":"视觉艺术","acts":["down"],"actsRaw":["下降"],"trait":"垂直方向性；重力性；连续重复性；可见性","mech":"身体机制；社会机制；心理机制；时间机制；视觉机制","verb":"将运动中的身体连续分解在阶梯切片上,把身体下行的动作拆解为连续的运动碎片，楼梯成为运动与心理感知的图解。","desc":"将古典艺术中被凝视的传统“裸女”，还原为在楼梯间重力作用下重叠的机械运动轨迹。楼梯间被用作“时间与空间交织的运动载体”。台阶的连续断点为身体的解构与重组提供了最基础的动态参照刻度。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/c-03-img1-duchamp-nude-descending.webp"]},{"code":"C-04","series":"C","name":"《楼梯间》","author":"爱德华·霍珀","year":"1949年","media":"变型","cat":"视觉艺术","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；重力性；压缩性","mech":"心理机制；时间机制","verb":"折射现代人精神疏离与存在停滞的心理容器","desc":"霍珀画笔下通往户外光亮或黑暗楼梯口的陡峭阶梯，表达了现代人在日常生活中的迷茫与疏离。楼梯间被用作“存在主义孤独的抽象窗口”。空无一人的台阶指向未知的空无，展现了主体对不可知未来的心理焦虑。","dim":"","sub":"存在主义停滞与疏离","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/c-04-img1-hopper-stairway.webp"]},{"code":"C-05","series":"C","name":"《相对性》","author":"M.C. 埃舍尔","year":"1953年","media":"原型","cat":"视觉艺术","acts":["up","stay","thru"],"actsRaw":["上升","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；社会机制；心理机制；时间机制；视觉机制","verb":"违反物理规律的交错楼梯，表达相对主义悖论","desc":"这幅画描绘了一个充满悖论的建筑结构，其中重力定律似乎失效。建筑内有许多角度各异的楼梯。几个人物沿着楼梯的不同角度行走。对某些人物而言是墙壁的地方，对另一些人物而言却是地板。其中两个楼梯是双面的，一个人影倒立着走在另一个人影的下方。建筑内设有窗户和门，通往公园般的户外环境。这栋建筑似乎是某个田园般社区的中心，大多数居民悠闲地漫步，还有一位在户外餐桌旁用餐。然而，所有人物都穿着相同的服装，头部呈球状，没有任何特征。 画作以一个庞大的楼梯间为主体结构。埃舍尔在这个空间内设定了三个互相垂直的重力源，使得同一座楼梯间同时拥有不同的“上下”方向——对于某些人来说是向上攀爬的台阶，对于另一些重力维度的人来说则是侧面墙壁或天花板。楼梯间在这里不再是单一方向的通行工具，而是成为了错置不同重力物理法则的交汇场域。","dim":"迷宫与拓扑 —— 异化、循环与规则坍塌","sub":"视错觉与几何悖论","link":"https://escherinhetpaleis.nl/zh/%E5%85%B3%E4%BA%8E%E5%9F%83%E8%88%8D%E5%B0%94/%E6%9D%B0%E4%BD%9C/e79bb8e5afb9e680a7","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/c-05-img1-escher-relativity.webp"]},{"code":"C-06","series":"C","name":"莫比乌斯带Ⅱ × 阶梯","author":"M.C. 埃舍尔","year":"1963年","media":"原型","cat":"视觉艺术","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性；压缩性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"楼梯首尾相接成单侧曲面，循环叙事结构","desc":"埃舍尔受英国数学家之邀处理莫比乌斯带这一「单侧单边界」拓扑对象，让九只红蚁沿扭曲环带无止尽爬行——看似有里外两面，实则同属一面，不越边而走遍全体，把数学的不可定向性译成视觉寓言。 红蚁常被读作工业劳动、集体无意识与存在论徒劳（西绪福斯式甲壳腿），而环带本身则是「进步幻觉」的几何化：永远在动，从不抵达。 当这一拓扑结构落入文学空间，「楼梯间」便成为它的垂直变体——潘洛斯阶梯、回形楼梯、《意外空间》中「一层之下是九层」的楼梯井，都是莫比乌斯带的三维肉身：居民上楼以寻出口，却回到自身脚后跟；楼道里的幽灵、停梯、坏灯泡，恰是红蚁在混凝土中的转世。楼梯间因此不再是过渡性容器，而是现代主体被折叠进单一面时的栖居事实。","dim":"","sub":"","link":"https://share.gmw.cn/news/2025-09/11/content_38277787.htm","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/c-06-img1-escher-mobius-ii.webp"]},{"code":"C-07","series":"C","name":"彭罗斯阶梯","author":"罗杰·彭罗斯","year":"1958年","media":"原型","cat":"视觉艺术","acts":["up","down","stay","thru"],"actsRaw":["上升","下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"闭合阶梯形成无限上升或下降的拓扑错觉","desc":"罗杰·彭罗斯提出的彭罗斯阶梯，作为几何学悖论呈现出无限循环却永不上扬的楼梯形态，在文学、影视等创作中被赋予多重意象：它既是现实物理规则的反讽符号，暗示被困在循环困境中无法突破的人生困境，也可隐喻被消费主义、职场规训裹挟的现代生存状态，如同永远行走却无法抵达更高维度的角色命运，成为对现实中无尽重复却无进展的生存循环的抽象化表达。","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E5%BD%AD%E7%BD%97%E6%96%AF%E9%98%B6%E6%A2%AF","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/c-07-img1-penrose-impossible-stamps.webp"]},{"code":"C-08","series":"C","name":"《上下阶梯》（Ascending and Descending）","author":"莫里兹·C·艾雪（Maurits C. Escher）","year":"1960年","media":"变型","cat":"视觉艺术","acts":["up","down","stay"],"actsRaw":["上升","下降","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"时间机制；视觉机制","verb":"彭罗斯阶梯、无限循环不可能图形、视觉悖论、艺术与数学跨界融合。","desc":"《上下阶梯》（英语：Ascending and Descending）是荷兰艺术家莫里茨·科内利斯·埃舍尔于1960年3月创作的一幅石版画[1][2]，原作尺寸为14英寸 × 11 1/4英寸（35.6厘米 × 28.6厘米）。这幅作品描绘了一座屋顶上的大型建筑，特色是其无尽循环的阶梯。阶梯上有两排穿着相同服装的人群，一排沿着阶梯不断上升，另一排则不断下降。而画面中另有两个与这些人群分离的角色，一人坐在僻静的庭院中，另一人位于较低的阶梯上形成对比。[3]","dim":"","sub":"","link":"https://escherinhetpaleis.nl/en/about-escher/escher-today/ascending-and-descending?lang=en","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/c-08-img2-escher-ascending-descending.webp"]},{"code":"C-09","series":"C","name":"瀑布 (Waterfall)","author":"M.C. 埃舍尔","year":"1961","media":"变型","cat":"视觉艺术","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；连续重复性","mech":"时间机制；视觉机制","verb":"闭环水渠与塔楼上的楼梯把不可能的空间逻辑变成立体图像。","desc":"《瀑布》是荷兰艺术家莫里茨·科内利斯·埃舍尔在1961年10月创作的石版画，其描绘了一种永动机水车，其中水从瀑布底部沿着渠道流动到瀑布顶部，再顺着瀑布顺流而下，如此循环不已","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E7%80%91%E5%B8%83_(%E7%9F%B3%E7%89%88%E7%95%AB)","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/c-09-img1-escher-waterfall.webp"]},{"code":"C-10","series":"C","name":"贝尔维德雷 (Belvedere)","author":"M.C. 埃舍尔","year":"1958","media":"变型","cat":"视觉艺术","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"时间机制；视觉机制","verb":"看似正常的凉亭由矛盾楼层和错位楼梯构成，挑战观者对空间的整体判断。","desc":"《贝尔维德雷》是埃舍尔创作的一幅画作，展现了一个在三维空间中不可能存在的建筑，其楼梯间意象充满了奇幻与矛盾。画中建筑的结构违背了现实中的几何规则，楼梯的设计看似可以无限延伸，却又无法到达终点，营造出一种视觉上的悖论。这种楼梯间的意象不仅体现了埃舍尔对空间和比例的独特理解，也反映了他对不可能图形的探索和创新。","dim":"","sub":"","link":"https://www.nbfox.com/belvedere-2/","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/c-10-img1-escher-belvedere.webp"]},{"code":"C-11","series":"C","name":"《阶梯之屋》(House of Stairs)","author":"M.C. 埃舍尔","year":"1951","media":"变型","cat":"视觉艺术","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"心理机制；时间机制；视觉机制","verb":"同一组阶梯在不同局部指向互相矛盾的上下关系，生物的循环移动揭示规则相对性。","desc":"M.C.埃舍尔的《阶梯之屋》以其矛盾的空间结构、深刻的哲学内涵和精湛的艺术技法，成为了艺术史上的不朽之作。它不仅是对现实空间的挑战，更是对人类认知边界的探索，让观者在“不可能”中感受到“可能”的奇迹。","dim":"","sub":"","link":"","src":"","theme":"迷宫与视错觉","imgs":[]},{"code":"C-12","series":"C","name":"《凸与凹》(Convex and Concave)","author":"M.C. 埃舍尔","year":"1955","media":"变型","cat":"视觉艺术","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"心理机制；时间机制；视觉机制","verb":"楼梯与建筑在同一画面中同时被读作凸出和凹陷，观者的空间判断在切换中失效。","desc":"这幅作品以其独特的视觉效果和深刻的思想内涵而闻名。画面中，埃舍尔通过精湛的技艺，将凸面和凹面的建筑结构巧妙地融合在一起，创造出一种矛盾的空间感。从不同的角度观察，画面会呈现出不同的效果，有时看起来是凸面，有时又像是凹面，这种视觉上的错觉打破了我们对现实空间的认知。","dim":"","sub":"","link":"","src":"","theme":"迷宫与视错觉","imgs":[]},{"code":"C-13","series":"C","name":"無限樓梯 (Infinite Staircase)","author":"雷安德罗·埃利希（Leandro Erlich）","year":"2005-2020年","media":"变型","cat":"视觉艺术","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；可见性；压缩性","mech":"身体机制；时间机制；视觉机制","verb":"颠覆空间感知与身体直觉的视觉迷宫","desc":"這項全新的藝術裝置是一條無限延伸、有如看不到盡頭的樓梯，但如果身在現場，就會發現它其實並不是由上至下延伸的空間，反而是橫向發展，就如隧道一樣，完全在挑戰大家的視覺與空間認知","dim":"","sub":"","link":"https://zh.wikipedia.org/wiki/%E9%A6%99%E6%B3%A2%E5%B0%94%E5%9F%8E%E5%A0%A1#%E5%8F%8C%E8%9E%BA%E6%97%8B%E9%98%B6%E6%A2%AF","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/c-13-img1-erlich-infinite-staircase.webp","楼梯间图片-webp格式/c-13-img2-erlich-infinite-staircase.webp","楼梯间图片-webp格式/c-13-img3-erlich-infinite-staircase.webp","楼梯间图片-webp格式/c-13-extra-erlich-infinite-staircase.webp"]},{"code":"C-14","series":"C","name":"虚构的监狱","author":"乔瓦尼·巴蒂斯塔·皮拉内西","year":"1750-1760s","media":"变型","cat":"视觉艺术","acts":["up","stay","thru"],"actsRaw":["上升","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"将通行过道异化为无法逃脱的空间迷宫","desc":"在皮拉内西绘制的这些宏大、阴暗且荒诞的室内巨型建筑中，楼梯间与台阶是构筑空间的核心骨架。画作打破了现实中楼梯间“连接上下两层”的功能定义，楼梯间不再是安全的通行通道，而是构成了一个几何迷宫。皮拉内西通过巨大高耸的楼梯间井道，将“囚禁”的概念从具体的实体铁笼，升华为一种空间心理学上的压迫。无尽延伸的台阶隐喻着西西弗斯式的无休止攀爬与徒劳——即使你沿着楼梯间不断向上，也永远无法离开这个庞大的机械结构。","dim":"","sub":"心理吞噬与时间牢笼","link":"https://artmuseum.princeton.edu/art/collections/objects/86632","src":"","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/c-14-img1-piranesi-carceri.webp"]},{"code":"C-15","series":"C","name":"Untitled (Stairs)","author":"蕾切尔·怀特里德 雕塑","year":"2001年","media":"变型","cat":"视觉艺术","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；可见性；压缩性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"观者面对被实体化浇筑的楼梯负空间，在幽闭与压迫中感知被抽离出来的记忆几何。","desc":"作品把楼梯间原本被忽略的负空间实体化，观者面对被浇筑出的封闭几何体，身体被迫感到幽闭和压迫。楼梯因此从可通行的空间转为被抽离出来的记忆巨构，让无法离开的心理状态获得物质形态。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/c-15-img1-whiteread-untitled-stairs.webp"]},{"code":"C-16","series":"C","name":"Bauhaus Stairway","author":"奥斯卡·施莱默","year":"1932年","media":"原型","cat":"视觉艺术","acts":["up","stay","thru"],"actsRaw":["上升","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；可见性","mech":"身体机制；社会机制；时间机制；视觉机制","verb":"人物身体与阶梯几何相互塑形，在现代工业秩序中呈现节奏化、机械化又理想化的人形姿态。","desc":"包豪斯楼梯中的人物身体被阶梯几何化，现代工业秩序通过节奏、重复和上升姿态进入视觉表达。楼梯因此成为训练身体与观看方式的原型，使现代主义秩序在人的运动中被抽象出来。","dim":"","sub":"","link":"https://www.moma.org/collection/works/80049","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/c-16-img1-schlemmer-bauhaus-stairway.webp"]},{"code":"C-17","series":"C","name":"巴别塔的盘旋阶梯 / 巴别塔 (The Tower of Babel)","author":"老彼得·勃鲁盖尔（欧洲）","year":"古典 / 1563","media":"绘画","cat":"视觉艺术","acts":["up","stay"],"actsRaw":["上升","停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"建造者沿盘旋阶梯不断向上，在野心、僭越与神圣秩序的冲突中走向语言的混乱。","desc":"巴别塔的盘旋阶梯把人类向上建造的野心组织为无尽上升，语言与神圣秩序也随之发生混乱。楼梯因此成为僭越与冲突的垂直图像，使文明的上升冲动同时显露为灾难的预兆。观众沿梯仰望时，会同时感到上升的诱惑和秩序崩塌的恐惧。","dim":"","sub":"","link":"https://en.wikipedia.org/wiki/The_Tower_of_Babel_(Bruegel)","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/c-17-img1-tower-of-babel.webp","楼梯间图片-webp格式/c-17-img2-tower-of-babel.webp"]},{"code":"C-18","series":"C","name":"《Staircase》红纱楼梯 / 楼梯系列 (Staircase series)","author":"徐道获（韩国／美国）","year":"2003年 / 1990年代起","media":"装置","cat":"视觉艺术","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；可见性","mech":"心理机制；时间机制","verb":"观者面对被半透明织物拆解又缝回的楼梯，在漂浮与幽灵感中感知移民家宅的断裂和记忆。","desc":"《Staircase》红纱楼梯把家宅结构拆解又缝合，观者在半透明织物中感到记忆中的楼梯像幽灵般漂浮。楼梯间因此成为移民空间心理的载体，让家宅的断裂、迁移和归属焦虑同时显现。","dim":"","sub":"概念装置与材料消隐","link":"","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/c-18-img1-do-ho-suh-staircase.webp"]},{"code":"C-19","series":"C","name":"《Test Site》管道滑梯替代楼梯","author":"卡斯滕·霍勒","year":"2006年","media":"变型","cat":"视觉艺术","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；压缩性","mech":"身体机制；社会机制；时间机制","verb":"用巨型滑梯替代楼梯，打破一步一阶的肉体规训","desc":"《Test Site》用巨型滑梯替代楼梯，身体以速度和失重完成垂直移动，而不是按一步一阶的节奏行进。楼梯因此成为被批判的规训装置，滑梯则用失控感打开另一种身体自由。","dim":"","sub":"","link":"https://www.tate.org.uk/whats-on/tate-modern/unilever-series/unilever-series-carsten-holler-test-site","src":"","theme":"形式与解构","imgs":["楼梯间图片-webp格式/c-19-img1-holler-test-site.webp"]},{"code":"C-20","series":"C","name":"垂直市集 / StairMaster","author":"CHUANMEN / 工业设计","year":"2020年/当代","media":"变型","cat":"视觉艺术","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；可见性","mech":"身体机制；社会机制；视觉机制","verb":"人在台阶上消费、展示或运动，使通行空间被重组为商业场与卡路里消耗工具。","desc":"垂直市集和 StairMaster 把台阶改造成商业展示或卡路里消耗工具，原本的通行被消费和身体管理接管。楼梯因此从交通空间转为行为装置，使台阶的意义随使用方式不断被重构。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/c-20-img1-stairmaster.webp"]},{"code":"C-21","series":"C","name":"盐田千春《楼梯》(Stairs)","author":"盐田千春（日本／德国）","year":"2016","media":"装置","cat":"视觉艺术","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性","mech":"身体机制；心理机制；时间机制","verb":"红线与黑线缠绕楼梯和日常家具，把记忆、睡眠与身体焦虑转化为空间网络。","desc":"盐田千春《楼梯》用红线与黑线缠绕楼梯和日常家具，记忆、睡眠和身体焦虑被编织成空间网络。楼梯因此成为心理创伤的容器，使人在移动和停留时都感到被过去牵引。线网使通行路径变成情绪网络，人在楼梯上移动时也会被记忆、恐惧和身体不适同时牵引。","dim":"","sub":"","link":"黑线；https://www.chiharu-shiota.com/stairway(https://www.chiharu-shiota.com/stairway)\n红线：https://www.koeniggalerie.com/blogs/elsewhere/chiharu-shiota-hammer-project(https://www.koeniggalerie.com/blogs/elsewhere/chiharu-shiota-hammer-project)","src":"","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/c-21-img1-shiota-stairs.webp","楼梯间图片-webp格式/c-21-img1-tatlins-tower.webp","楼梯间图片-webp格式/c-21-img2-shiota-stairs.webp"]},{"code":"D-01","series":"D","name":"雅各的天梯 (Jacob's Ladder)","author":"《圣经·创世记》","year":"古典","media":"原型","cat":"文学与戏剧","acts":["up","thru"],"actsRaw":["上升","穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；可见性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"天地交界的垂直通道原型，神圣连接","desc":"在西方艺术史与建筑现象学中，《雅各的天梯》（Jacob's Ladder）是一个极其经典的创作题材。它源自《圣经·创世记》第28章：以色列人的祖先雅各在荒野露宿，梦见一座顶天立地的梯子（或阶梯），神的使者在梯子上往来升降，上帝在梯子上方对他许诺。这里体现了楼梯的绝对垂直性与神权隐喻。通过梦境中的天梯，将不可见的神圣世界与可见的世俗大地垂直相连。楼梯间被定义为跨越两极的桥梁。这里的楼梯是“通道”最纯粹的抽象原型，决定了后续所有宗教建筑通过垂直抬升来营造神圣感的逻辑。","dim":"垂直轴线 —— 攀升、受难与阶级演替","sub":"神圣攀登与受难","link":"https://www.facebook.com/DOUMAISONgallery/posts/%E7%91%9E%E5%85%B8%E9%A6%96%E9%83%BD%E6%96%AF%E5%BE%B7%E5%93%A5%E7%88%BE%E6%91%A9%E7%9A%84odenplan%E5%9C%B0%E9%90%B5%E7%AB%99%E8%A3%A1%E6%9C%89%E4%B8%80%E5%80%8B%E9%9F%B3%E6%A8%82%E9%8B%BC%E7%90%B4%E6%A8%93%E6%A2%AF%E4%B8%80%E9%96%8B%E5%A7%8B%E6%98%AF%E4%BB%A5%E7%92%B0%E4%BF%9D%E7%9A%84%E4%B8%BB%E9%A1%8C%E7%82%BA%E5%87%BA%E7%99%BC%E9%BB%9E%E5%B8%8C%E6%9C%9B%E5%90%B8%E5%BC%95%E6%90%AD%E5%9C%B0%E9%90%B5%E7%9A%84%E6%B0%91%E7%9C%BE%E8%83%BD%E5%A4%A0%E5%A4%9A%E8%B5%B0%E6%A8%93%E6%A2%AF%E9%8B%BC%E7%90%B4%E6%A8%93%E6%A2%AF%E4%B8%80%E6%8E%A8%E5%87%BA%E4%B9%8B%E5%BE%8C%E6%9E%9C%E7%84%B6%E5%A5%8F%E6%95%88%E8%B5%B0%E6%A8%93%E6%A2%AF%E6%AF%94%E6%90%AD%E9%9B%BB/536631229802282/","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/d-01-img1-blake-jacobs-dream.webp","楼梯间图片-webp格式/d-01-img2-jacobs-dream-getty.webp","楼梯间图片-webp格式/d-01-extra-blake-jacobs-dream-color.webp"]},{"code":"D-02","series":"D","name":"《神曲·炼狱篇》","author":"但丁","year":"14世纪初","media":"变型","cat":"文学与戏剧","acts":["up"],"actsRaw":["上升"],"trait":"垂直方向性；重力性；连续重复性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"逐层上升与灵魂净化的垂直受难路径","desc":"但丁《神曲·炼狱篇》中的炼狱山（Mount Purgatory）构成了西方文化中最经典、最系统化的“螺旋上升与道德净化”垂直原型。灵魂在七层炼狱山逐级向上攀登，每上一层就需要剥离一种罪孽。楼梯间被抽象为“叙事与道德升华的结构”。向上阶梯的坡度与体力消耗，直接对应着灵魂脱离物质吸引（重力/罪孽）的难度。","dim":"","sub":"","link":"https://library.unimelb.edu.au/asc/whats-on/exhibitions/epic-and-divine/art-and-the-afterlife/gustave-dore","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/d-02-img1-dore-purgatorio.webp","楼梯间图片-webp格式/d-02-img2-dante-purgatory-evershed.webp"]},{"code":"D-03","series":"D","name":"《蒂凡尼的早餐》消防梯","author":"杜鲁门·卡波特","year":"1958年","media":"变型","cat":"文学与戏剧","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；阈限性","mech":"社会机制；心理机制","verb":"都市男女跨越安全边界的禁忌情感平台","desc":"挂在公寓外墙上的铁制消防梯，是逃离室内拘束、连接两个孤独都市灵魂的非正式平台。楼梯间（消防梯）被用作“边缘人的临时避难所”。它打破了私人公寓与公共街道的界限，成为建立非传统情感连接的灰色地带。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":["楼梯间图片-webp格式/d-03-img1-breakfast-at-tiffanys.webp"]},{"code":"D-04","series":"D","name":"《西区故事》消防梯","author":"伯恩斯坦","year":"1957年","media":"变型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性","mech":"社会机制；时间机制","verb":"贫民窟消防梯作为跨越种族与帮派隔离的禁忌平台","desc":"贫民窟公寓的消防梯取代了古典城堡阳台，成为跨越帮派仇恨与族群边界的隐秘会面点。楼梯间被用作“突破地面秩序的垂直情爱庇护所”。它悬空于街头暴力之上，塑造了一个短暂脱离世俗仇恨的空中理想国。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/d-04-img1-west-side-story.webp"]},{"code":"D-05","series":"D","name":"罪与罚 (Crime and Punishment)","author":"陀思妥耶夫斯基｜类型：文学｜国家/地区：俄国","year":"1866","media":"文学","cat":"文学与戏剧","acts":["down","stay","thru"],"actsRaw":["下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"社会机制；心理机制；时间机制","verb":"主人公反复上下狭窄楼梯的段落把犯罪心理与城市空间交织。","desc":"在陀思妥耶夫斯基的小说《罪与罚》中，楼梯和楼梯间是主人公拉斯柯尔尼科夫进行心理挣扎、走向犯罪以及承受精神折磨的核心空间隐喻。 [1] (https://www.academia.edu/105395765/Physical_and_Metaphysical_Stairs_in_Dostoevskys_Crime_and_Punishment),(https://www.academia.edu/105395765/Physical_and_Metaphysical_Stairs_in_Dostoevskys_Crime_and_Punishment),) [2] (https://www.quora.com/What-is-the-significance-behind-the-stairwells-in-Dostoevskys-Crime-and-punishment)(https://www.quora.com/What-is-the-significance-behind-the-stairwells-in-Dostoevskys-Crime-and-punishment)) 空间物理学：陀思妥耶夫斯基使用了“黑楼梯（Черная лестница）”这一概念——在19世纪的圣彼得堡，正门楼梯属于体面的主宾，而狭窄暗沉的后门黑楼梯则是仆人、贫民与犯罪者出入的阴暗通道。 现象学隐喻：原文中将楼梯间描写为“又窄又暗”、“永无尽头”且“像巨大的竖井”，完美印证了它作为“心理阈限空间”与“灵魂下沉管道”的原型本质。","dim":"","sub":"","link":"","src":"段落一：前往“踩点”时的楼梯间环境与心理（第一部·第一章）\n【英文原文】\n\n\"The stairs were dark and narrow, made of stone, and on every landing there were greasy back doors open onto dark passages. The air was foul and stuffy. Raskolnikov knew this house and hated it; he hated the smell of the dampness, the garbage, the reek of spirits, and the constant gloom that hung over the dark staircase.\"\n\n【中文对照】\n\n“楼梯又暗又窄，是石头砌成的，每个楼梯平台上都有油腻的后门通向阴暗的走廊。空气污浊而闷热。拉斯柯尔尼科夫熟悉这栋房子，并且讨厌它；他讨厌这里的潮气味、垃圾味、烈酒的臭味，以及笼罩在阴暗楼梯上永不散去的阴郁。”\n\n段落二：作案前在台阶阴影中的停顿与监听（第一部·第七章）\n【英文原文】\n\n\"He stood on the stairs, listening. A dead silence reigned all around. But he listened not from fear, but from a sort of intense curiosity. On the landing below, someone was coming up. He shrank back into the shadow of a corner and waited, holding his breath. Every step echoed in the hollow stairwell like a heartbeat.\"\n\n【中文对照】\n\n“他站在楼梯上，侧耳倾听。四周死一般寂静。但他听着并不是因为害怕，而是出于一种强烈的猎奇心。在下面的楼梯平台上，有人正走上来。他缩回角落的阴影里，屏住呼吸等待着。在这个空洞的楼梯井里，每一个脚步声都像心跳一样清脆地回荡。”\n\n段落三：作案后沿楼梯逃离的心理沉降（第一部·第七章）\n【英文原文】\n\n\"He began to descend the stairs, but every step now seemed to carry an intolerable weight. He was afraid of meeting anyone; he was afraid that the blood on his hands or the horror in his eyes would betray him on this narrow, inescapable staircase.\"\n\n【中文对照】\n\n“他开始沿着楼梯往下走，但现在的每一步都仿佛承受着无法忍受的重负。他害怕遇到任何人；他害怕在这狭窄、逃无可逃的楼梯间里，手上的鲜血或眼中的恐惧会出卖他。”","theme":"心理与惊悚","imgs":[]},{"code":"D-06","series":"D","name":"\"独白的楼梯\"《心经》","author":"张爱玲","year":"1943年","media":"变型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性；压缩性","mech":"社会机制；心理机制；视觉机制","verb":"密闭梯间作为自我对话与情绪压抑的角力场","desc":"许小寒在楼梯上缓步上下、沉思，楼梯间的封闭与垂直性成为她剖析自我禁忌情感的私密场所。楼梯间被用作“意识流与内省的缓冲夹层”。它将主角从家庭客厅的现实伦理中游离出来，在台阶的踱步中完成心理的独白与挣扎。","dim":"","sub":"1. 夹缝空间：个人从集体秩序里“暂时脱逃”的灰色地带 “夹缝属性”。 2. 窥视的权力：集体视线穿透个体缝隙的暴力 3. 道德危机：夹缝中所有不被允许的关系，都在这里发生 正因为楼梯间是规则的缝隙，它自然就成了所有“集体道德不方便接纳”的行为发生地。 它天然地承载了大量暧昧、越界、冲突、试探：","link":"","src":"《心经》楼梯间原文：\n“小寒顺着楼梯走下去，手抚着冷冰冰的漆铁栏杆。楼梯空旷地响着脚踏声，一声一声，像是在替她数着心跳。\n\n她走到转弯处，停了步。峰仪在楼梯顶上看着她，她没有回头，却知道他在看着她。这楼梯间太狭窄，狭窄得装不下他们两个人之间的沉默，那沉默沉得像要压垮这栋房子。”","theme":"心理与惊悚","imgs":[]},{"code":"D-07","series":"D","name":"《楼梯上的女人》","author":"本哈德·施林克","year":"2014年","media":"变型","cat":"文学与戏剧","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"心理机制；时间机制；视觉机制","verb":"凝视、等待与追忆的文学载体","desc":"《楼梯上的女人》中，楼梯不仅是空间路径，更是连接过去与现在的记忆节点。它象征人物在人生转折中的停留与回望，承载着错失的关系、未完成的情感和时间流逝后的重新审视。楼梯成为现实与记忆交汇的阈限空间，体现了人与过去之间无法割舍的联系。","dim":"","sub":"","link":"","src":"1.当年，她赤裸着从楼梯上走下来，也从画里走进了我的心底。\n2.在这样的日子里，每一天她都会走下楼梯，走入我的怀抱。\n3.一个女人正从楼梯上走下来，右脚迈向低一级台。\n4.在画中，她从楼梯上走下，在生活中，她决计走出旁人为她设定的一切框架。\n5.我渴望看到的那个从楼梯上朝我走下来的女人，是上了年纪的她，而不是年轻的她。","theme":"心理与惊悚","imgs":["楼梯间图片-webp格式/d-07-img1-schlink-woman-on-stairs.webp"]},{"code":"D-08","series":"D","name":"《娴静的楼梯》","author":"阿尔弗雷德·德·缪塞","year":"19世纪","media":"变型","cat":"文学与戏剧","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；阈限性；可见性","mech":"心理机制；时间机制；视觉机制","verb":"情感隐匿与私密心事的停滞空间","desc":"《娴静的楼梯》中，楼梯呈现出一种安静、内敛的空间气质，它不仅连接不同空间，更承载着人物情感与时间流逝的痕迹。楼梯作为一个停留与凝视的场所，象征着人与人之间若即若离的关系，以及内心情绪的沉淀。它体现了楼梯作为“过渡空间”的诗意表达，在日常静止中蕴含情感与记忆。","dim":"","sub":"","link":"","src":"娴静的楼梯你告诉我/告诉我，你可曾记得/ 那些帝王将相，神职贵客/还有风流不羁的美少年/ 野心勃勃的俏娇娥/ 你可曾记得/ 他们都在你身上走过","theme":"心理与惊悚","imgs":[]},{"code":"D-09","series":"D","name":"\"楼梯间的精神\" (l'esprit de l'escalier)","author":"狄德罗","year":"1769-1777年","media":"变型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性","mech":"心理机制；时间机制","verb":"离场后在楼梯上才想起完美反驳语的延迟心理","desc":"楼梯间象征一个人离开交流现场后的心理过渡空间。在这里，外部对话已经结束，而内心的思考才开始发生。楼梯间成为“迟来的智慧”产生的场所，承载着遗憾、反思和未完成表达，是现实社交空间与个人精神世界之间的缓冲地带。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":[]},{"code":"D-10","series":"D","name":"审判 (The Trial)","author":"弗朗茨·卡夫卡","year":"1925","media":"变型","cat":"文学与戏剧","acts":["up","stay","thru"],"actsRaw":["上升","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性","mech":"身体机制；社会机制；心理机制","verb":"办公室与公寓楼梯构成官僚迷宫，人物在无休止攀爬中失去行动方向。","desc":"《审判》中的楼梯象征进入未知权力体系的通道。主人公约瑟夫·K在复杂、幽暗的楼梯与房间之间穿行，楼梯成为连接现实生活与荒诞制度空间的界面，体现人在不可理解的秩序面前的迷失与压迫感。楼梯不再是通往目的地的路径，而成为无法逃离的精神迷宫。","dim":"","sub":"","link":"","src":"“可是K的目光却把她们牢牢吸引住了。这两个姑娘实在不算矮，她们迈着大步，由于最近干了不少体力活，腿很结实，身穿紧身的灰色围裙，下面露出红棕色的短袜，光着脚没穿鞋。她们站在门口，喘着气，用手撑着门，胸脯剧烈起伏着。K心想，她们找我肯定找错人了。他只说了一句‘请走这边’，便领着她们往前走。刚走到主楼梯，他就碰到了一个年轻人。”\n“他一下子跳了起来，走到楼梯口，侧耳细听。那条走廊里静悄悄的，什么动静也没有。楼梯间的门开着，露出一道微弱的光线。看来那些姑娘走得很快，脚步声早已远去。”\n“他开始慢慢往楼上走，心里仍然忐忑不安。每上一级台阶，他都要停一下，不知道自己走到了哪里。这栋楼的楼梯长得没完没了，像一个巨大的迷宫，把他一步步引向未知的深处。”\n“楼梯间的空气里弥漫着一股陈旧的、挥之不去的灰尘味，墙壁上的油漆已经剥落，扶手被无数人的手磨得发亮。K觉得，自己从来没有在这样一个既熟悉又陌生的空间里，感受到如此巨大的、无形的压力。”","theme":"阶级与秩序","imgs":["楼梯间图片-webp格式/d-10-img1-kafka-the-trial.webp"]},{"code":"D-11","series":"D","name":"《奥斯特利茨》安特卫普中央车站楼梯 (Austerlitz)","author":"W.G.塞巴尔德","year":"2001","media":"原型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性；可见性","mech":"社会机制；心理机制；时间机制","verb":"车站台阶与地下通道在叙述中不断折返，人物的身份空白与历史创伤被寄存在公共建筑的垂直动线里。","desc":"《奥斯特利茨》中安特卫普中央车站的楼梯不仅是交通空间，更成为连接个人记忆与历史创伤的入口。宏伟的车站楼梯承载着欧洲现代性的象征，同时暗示被隐藏的战争记忆与流亡经历。人物在楼梯间的移动，如同在历史层层叠叠的空间中寻找遗失的自我，楼梯成为时间、记忆与身份交汇的场所。","dim":"","sub":"","link":"","src":"我记得我那时在长长的楼梯上往上跑，仿佛要跑进一片没有尽头的昏暗里，脚步踏在冰冷的石阶上，发出空空洞洞的回响。\n巴黎那个旧火车站的楼梯总在我梦里出现——阶梯一级一级往下沉，一直沉到过去的年代里，连光都照不到底。\n我常常在布鲁塞尔的美术馆里，盯着那些大理石楼梯的痕迹看，好像我自己的一生，就是一级一级慢慢消失在雾里的台阶。\n安特卫普的那座塔楼楼梯，我走了整整一个小时，每转一个弯，我就觉得自己离某个早已失去的东西更近了一点，又好像更远了一点。\n楼梯间里的灰尘在光线里飞舞，那是一百多年来所有脚步留下的痕迹，它们全都悬在半空中，不肯落下来。","theme":"心理与惊悚","imgs":[]},{"code":"D-12","series":"D","name":"《生活使用说明》公寓楼梯 (Life: A User's Manual)","author":"乔治·佩雷克","year":"1978","media":"原型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性","mech":"社会机制；心理机制；时间机制","verb":"共同楼梯像一座垂直剧场串联所有房间，住户彼此隔绝却共享同一条日常轨迹。","desc":"乔治·佩雷克《生活使用说明》中的楼梯间，是串联全书99个独立叙事章节的核心过渡空间，它既是装载不同住户日常匆忙与细碎心事的生活微缩剧场，也是封存无数人脚印与不同时代印记的时间叠合容器，更凭借其不上不下的半公开属性，成为人们短暂抽离公共与私人身份、完成情绪缓和平复的精神悬停地带，最终完美承载了佩雷克用平凡日常细节铺展广阔生活图景的文学创作追求。","dim":"","sub":"","link":"","src":"这里的楼梯狭窄而陡峭，每一级台阶都磨得发亮，仿佛承载着无数住户的日常匆忙。\n他提着沉重的购物袋，气喘吁吁地爬上楼梯，每一步都在木质台阶上发出沉闷的声响。\n孩子们在楼梯间追逐打闹，他们的笑声在狭窄的空间里回荡，与老旧楼梯的吱呀声交织在一起。\n她站在楼梯的转角处，静静地看着楼下，仿佛在等待着什么，又仿佛在沉思着什么。\n楼梯的扶手已经斑驳不堪，露出了里面的木头纹理，那是岁月留下的痕迹。\n当夜幕降临，楼梯间的灯光显得格外昏暗，每一级台阶都像是隐藏着一个秘密。\n他沿着楼梯一步步走下去，每一步都像是在与过去告别，又像是在走向未知的未来。\n楼梯的平台上堆满了杂物，有旧家具、纸箱和各种废弃的物品，仿佛是一个被遗忘的角落。\n她扶着楼梯的扶手，慢慢地走了下来，每一步都显得小心翼翼，仿佛怕惊扰了这宁静的夜晚。\n楼梯的墙壁上贴满了各种海报和涂鸦，记录着不同时期的生活印记。","theme":"社区与日常","imgs":[]},{"code":"D-13","series":"D","name":"《达洛维夫人》住宅楼梯 (Mrs Dalloway)","author":"弗吉尼亚·伍尔夫","year":"1925","media":"原型","cat":"文学与戏剧","acts":["stay","thru"],"actsRaw":["停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；阈限性","mech":"社会机制；心理机制；时间机制","verb":"人物在楼梯间暂时脱离宴会社交，垂直距离使精神独白与公共角色发生短暂错位。","desc":"《达洛维夫人》中楼梯间虽未直接出现，但作为连接不同空间的过渡地带，契合伍尔夫意识流创作中物理时间与心理时间折叠的叙事逻辑，既象征着一战后英国社会阶层分化，豪宅楼梯对应浮华空洞的上流社会，平民街区楼梯暗示底层边缘人的压抑生存空间，又承载着人物精神世界的过渡与悬停，对应内心清醒与迷狂、融入与疏离的矛盾状态，与小说结尾达洛维夫人从生的社交到死的沉思的空间转换逻辑相通，共同构成伍尔夫对现代人生存本质的哲学思考。","dim":"","sub":"","link":"","src":"她会嫁给一个首相，站到楼梯之上；他叫她完美的女主人（她为此曾在卧室里大哭一场），她是个当完美女主人的材料，彼得这样说。\n\n爬上楼梯到房间里午睡，她感到迈开了去往坟墓的第一步：“生命的核心一片空虚，宛如空荡荡的小阁楼。女人必须脱下华美的服饰。在中午她们必须卸装……她的床也会越来越窄。”\n\n从对面楼梯上下来的老人停下脚步，瞧着他。霍姆斯到了门口“你给我看好了！”他大喊着，奋力跳了下去，重重地跌落在菲尔默太太家的围栏上。\n\n当客人散尽，人去楼空之时，克拉丽莎从楼梯缓缓走下来，彼得终于又看到了那坚定如斯，重获新生的克拉丽莎，那是精神阁楼庇护下的新女性，是完成内心自我超越的达洛卫夫人。\n\n当年轻的克拉丽莎穿着白裙走下楼梯去见萨莉时，那种极致的幸福让她感受到：如果那一刻就是生命的终点，那便是完满。\n\n最动人的时刻发生在派对尾声，当她站在楼梯上俯视宾客，突然意识到“死亡是一种拥抱，是对生命最热烈的回应”。","theme":"心理与惊悚","imgs":[]},{"code":"D-14","series":"D","name":"哈利·波特系列 (Harry Potter series)","author":"J.K.罗琳","year":"1997—2007","media":"变型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；连续重复性；阈限性","mech":"社会机制；心理机制；时间机制","verb":"会移动的楼梯与楼梯下的房间把魔法学校的空间写成叙事的引擎。","desc":"霍格沃茨的会移动楼梯是对埃舍尔“不可能阶梯”的魔法化转译，楼梯扶手会随需求自动变换方向，台阶在不同时间指向不同楼层，打破了现实建筑的空间逻辑。它不仅是魔法世界空间规则的具象化，更隐喻着成长中“路径可变”的可能性——就像主角们在霍格沃茨的冒险中，通过灵活应变突破既定规则，最终走出属于自己的道路。楼梯的“移动”本质，正是魔法对“不可能”的改写，呼应着系列“打破边界、相信自我”的核心精神。","dim":"","sub":"","link":"https://ecywang.com/image3512352812731280.html","src":"他一步一步走上一段非常宽的楼梯，楼梯本身似乎在微微蠕动，台阶忽高忽低，忽宽忽窄。\n那些楼梯根本不像是固定的，它们会根据需要改变位置，好像有生命一般。\n他们跟着海格穿过一个又一个走廊，那些走廊似乎也在不断变化，而楼梯则像活物一样移动着，把他们带到不同的地方。","theme":"迷宫与视错觉","imgs":["楼梯间图片-webp格式/d-14-img1-harry-potter-moving-stairs.webp"]},{"code":"D-15","series":"D","name":"《叶屋》无尽楼梯间 (House of Leaves)","author":"马克·Z·丹尼列夫斯基","year":"2000","media":"文学","cat":"文学与戏剧","acts":["up","down","stay","thru"],"actsRaw":["上升","下降","停留（迷失）","穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；压缩性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"住宅内部出现不可测量的走廊、楼梯与深渊，空间的扩张直接吞噬家庭记忆和叙述者理性。","desc":"《叶屋》里的无尽楼梯间是主角心理崩溃与认知异化的核心载体：原本有限的楼梯被无限延展，无论向上攀登还是向下探索都永远无法抵达终点，这种违背物理逻辑的空间循环，完美映射出主角在恐怖事件中逐渐瓦解的现实认知，楼梯的每一级台阶都在放大他的精神错乱，最终通向的未知深处，正是他被恐惧吞噬、彻底陷入疯狂的心理边界，将“无法逃离的恐怖”从物理空间延伸到了精神层面，成为对人类认知极限的终极挑战。","dim":"","sub":"","link":"","src":"这栋房子的内部比外部测量的尺寸多出整整四分之一英寸。这个看似微不足道的偏差，是一切恐怖的开端。在客厅的尽头，一堵墙凭空出现，后面藏着一条此前从未存在过的走廊，走廊的尽头延伸出一段不断向下延伸的楼梯。\n\n那楼梯没有尽头。它向下盘旋，台阶的数量不断增加，无论你走多久，都看不到底部。灯光在黑暗中只能照亮前方十几级台阶，剩下的部分完全被纯粹的、没有任何反光的黑暗吞噬。你数过台阶，数到一百、一千、一万，数字不断累加，楼梯却依然没有终止的迹象。\n\n纳瓦德森在他的纪录片笔记里写道：“这段楼梯向下延伸，至少有几百英尺，甚至可能有几英里。它不在房子应该占据的空间里，它根本就不应该存在。”\n\n当你站在楼梯顶端向下看，你会发现楼梯的结构在你注视的时候发生了细微的变化。台阶的高度、转角的角度，甚至扶手的位置，都会在你眨眼的瞬间悄悄改变，让你永远无法完全记住它的路径。\n\n这段楼梯没有声音。你的脚步声不会产生任何回响，仿佛被黑暗彻底吸收了。你呼喊的声音也会立刻消失，没有任何回应，整个空间安静得能让你听见自己心跳的轰鸣。\n\n有一次，三个探险者带着专业的照明设备向下走了近十二个小时，他们自信已经向下走了数英里，却在最后转身向上走了不到十分钟，就回到了他们出发的客厅。这段楼梯完全无视了现实世界的物理规则，它是一个自我封闭的、无限延伸的空间陷阱。\n\n赞帕诺的手稿里用加粗的字体反复强调：“这段楼梯是活的。它在观察你。它会根据你的恐惧调整自己的形态，把你困在它为你量身打造的无尽循环里。”\n\n你永远无法确定你走过的台阶是不是你刚刚已经踩过的。每一个转角看起来都一模一样，每一级台阶的磨损痕迹都完全相同，你在这段楼梯里的每一步，都像是在原地踏步，却又在不断向未知的黑暗深处坠落。","theme":"迷宫与视错觉","imgs":[]},{"code":"D-16","series":"D","name":"弄堂房子的梯间众生《上海屋檐下》","author":"夏衍","year":"1937年","media":"变型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；可见性；压缩性","mech":"社会机制；心理机制；时间机制；视觉机制","verb":"弄堂梯间里的市井众生与邻里互窥","desc":"《上海屋檐下》里的木楼梯，每一次有人走过都会发出“吱呀”的沉重声响，那不是物理的噪音，而是1930年代旧中国底层小人物背负着生活重担的叹息。夏衍把舞台局限在这一个屋檐和一段楼梯，却用它装下了整个旧上海小市民的蜗居泪水与时代阵痛。","dim":"","sub":"","link":"","src":"二房东林志成与杨彩玉（客堂间）：处于整栋房子的底层枢纽位置。他们维系着房子的运转，却也深陷于生活的重压。林志成在梯口听着各种催债声、抱怨声，而在楼梯的上下之间，由于革命者匡复（杨彩玉的前夫）的突然出狱归来，爆发了一场关于道德、情感与时代悲剧的剧烈震荡。                                                                失业职员黄家楣（亭子间）：由于交不起学费和房租，他每日在楼梯上下焦虑地徘徊。甚至当他生病、绝望时，楼梯间那个小小的火油炉，既是温饱的来源，也是刺痛他自尊心的刑场。                                                            沦落风尘的弃妇施小宝（前楼）：她不开“火仓”（不自己做饭），午晚饭吃包饭。她穿着旗袍走过木楼梯的声音，在寂静的夜里格外引人注目。她想挣脱流氓的控制，却在这个逼仄的屋檐下四顾无援，楼梯见证了她一步步滑向深渊的无奈足音。                                                                                                                                 疯狂的老报贩“李陵碑”（阁楼）：他住在最顶层、甚至让人“看不见”的阁楼里。因为独生子在抗战中牺牲，他精神错乱，终日酗酒，常常从陡峭的阁楼木梯上摇摇晃晃地下楼，嘴里反复哼唱着京剧《李陵碑》中悲凉的词句。他的歌声如同鬼魅，在空洞的楼梯间回荡，成为那个压抑时代的底层挽歌。                                              小学教员赵振宇（二楼前楼）：带着一丝阿Q式的乐观，每天在这段楼梯上抱怨着物价飞涨、薪水微薄，却又在油盐酱醋的计较中拼命活下去。","theme":"社区与日常","imgs":[]},{"code":"D-17","series":"D","name":"《呼兰河传》捉迷藏梯间","author":"萧红","year":"1940年","media":"变型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；阈限性","mech":"社会机制；心理机制；时间机制","verb":"灰尘与蛛网构成的童年宇宙","desc":"句子以儿童的视角把楼梯间转化为一座自给自足的“童年宇宙”。灰尘与蛛网本是大人不屑的废弃之物，在孩子眼中却成了想象与游戏的素材，折射出呼兰河小城日常中被成人世界忽略的生机。楼梯间既连接各家又不属于正式的居住房间，是呼兰河城中少数未被大人规训、允许小孩暂时“消失”的缝隙空间。它庇护了童年自由的嬉戏，也反衬出成人秩序的压抑。萧红以朴素而诗意的笔触，让这一被遗忘的角落承载了对故乡、对逝去童年的深长追忆，楼梯因此成为记忆与温情交织的隐秘坐标。","dim":"","sub":"","link":"","src":"","theme":"社区与日常","imgs":[]},{"code":"D-18","series":"D","name":"《在细雨中呼喊》","author":"余华","year":"1991年","media":"变型","cat":"文学与戏剧","acts":["down","thru"],"actsRaw":["下降","穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性","mech":"身体机制；社会机制；心理机制；时间机制","verb":"少年在楼梯间被推搡，暴力与成长记忆发生地","desc":"短短一句把楼梯间转化为家庭内部暴力的收纳装置。少年在楼梯间被兄长推搡、滚落的过程，既是一次具体的身体伤害，也是童年创伤的浓缩象征。“滚落声比雨大”以声音的通感强化了这一事件的刺耳与不可逆，使楼梯的级数仿佛对应着童年逐年失去的时光。楼梯本是上下通行的寻常空间，在此却成为权力与欺凌施行的场所，兄弟之间的压制关系沿阶级向下坠落。余华冷峻的叙述把家庭内部的残忍摊开在垂直的空间里，让楼梯间成为记忆中无法平复的疼痛现场，暗示创伤往往就发生在最日常、最不起眼的角落。","dim":"","sub":"","link":"","src":"","theme":"心理与惊悚","imgs":[]},{"code":"D-19","series":"D","name":"贡布雷的楼梯灯光","author":"普鲁斯特《追忆似水年华》小说","year":"1913年","media":"变型","cat":"文学与戏剧","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；心理机制；时间机制","verb":"童年自我在楼梯灯光下等待、告别并反复回忆，使分离焦虑固化为可感的光影记忆。","desc":"贡布雷的楼梯灯光与童年离别焦虑绑定，人物在上下楼、等待和告别时反复触发记忆。楼梯间因此成为情感记忆的感官开关，灯光、声音和身体移动共同把私人经验固定在建筑之中。","dim":"","sub":"记忆、气味与声学现象学","link":"","src":"原文：“很长一段时间里，我夜半醒来回想起贡布雷，只看见一片光亮，孤零零浮在黑暗中，像孟加拉烟火、像电光照亮建筑物的一角；\n\n底下是小客厅、餐厅、幽暗小径、门厅；\n\n从门厅“踏上楼梯第一级”；\n\n楼梯像不规则棱锥体狭窄的锥干；\n\n顶端是“我”的卧室、小走廊、玻璃门，妈妈从那里进来。”","theme":"心理与惊悚","imgs":[]},{"code":"D-20","series":"D","name":"《人生拼图版》“第十七章 在楼道里2”","author":"乔治·佩雷克 小说","year":"1978年","media":"变型","cat":"文学与戏剧","acts":["stay"],"actsRaw":["停留（迷失）"],"trait":"垂直方向性；连续重复性；压缩性","mech":"心理机制；时间机制","verb":"叙述者在每层楼梯停顿、回望和拼接记忆，使建筑的垂直分层成为情感与时间的索引。","desc":"《人生拼图版》中的每一层楼梯都对应一段记忆和情感，人物在垂直移动中不断停顿、回望与拼接过去。楼梯因此成为时间被压缩进建筑的分层索引，使不同人生片段在同一栋楼中彼此靠近。","dim":"","sub":"","link":"","src":"","theme":"形式与解构","imgs":[]},{"code":"D-21","series":"D","name":"《妻妾成群》鸦片经血味梯间","author":"苏童 小说","year":"1990年","media":"变型","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；阈限性；可见性","mech":"身体机制；社会机制；心理机制；视觉机制","verb":"人物在梯间被鸦片与经血气味包围、窥探和压抑，使私密身体经验转化为宅院中的政治气味。","desc":"鸦片与经血气味沿宅院楼梯渗入身体和私密空间，人物在梯间窥探、压抑并承受气味政治。楼梯因此成为宅院权力关系与身体经验的交会点，把不可见的气味转化为可感的空间压迫。","dim":"","sub":"","link":"","src":"","theme":"阶级与秩序","imgs":[]},{"code":"D-22","series":"D","name":"香水：一个谋杀犯的故事 (Perfume: The Story of a Murderer)","author":"帕特里克·聚斯金德（德国）小说","year":"1985","media":"文学","cat":"文学与戏剧","acts":["thru"],"actsRaw":["穿越（/连接）"],"trait":"垂直方向性；重力性；连续重复性；阈限性；可见性","mech":"身体机制；心理机制；时间机制；视觉机制","verb":"楼梯与阁楼中的气味记忆推动人物追踪、欲望和身份形成。","desc":"《香水》中的楼梯和阁楼承载气味记忆，人物在追逐气味时不断穿越欲望、身份和暴力的边界。楼梯因此成为嗅觉叙事的引导线，把不可见的气味转化为推动身体行动的空间线索。气味随脚步逐层扩散，使楼梯成为身体与隐秘欲望之间不断被触发的中介。","dim":"","sub":"","link":"","src":"原文“The streets stank of manure, the courtyards of urine, the stairwells stank of moldering wood and rat droppings, the kitchens of spoiled cabbage and mutton fat; the unaired parlors stank of stale dust, the bedrooms of greasy sheets, damp featherbeds, and the pungently sweet aroma of chamber pots…”","theme":"心理与惊悚","imgs":[]}];
+
+const SERIES = {
+  A: { zh: "影视",       en: "FILM" },
+  B: { zh: "建筑与空间", en: "ARCHITECTURE" },
+  C: { zh: "视觉艺术",   en: "VISUAL ART" },
+  D: { zh: "文学与戏剧", en: "LITERATURE & DRAMA" }
+};
+const ACT_COLOR = { up: "#2e7d32", down: "#da0000", thru: "#7b5cff", stay: "#8a8378" };
+const ACT_CHAR  = { up: "上", down: "下", thru: "穿", stay: "停" };
+
+/* ---------- UI ---------- */
+const introEl  = document.getElementById("intro");
+const fillEl   = document.getElementById("fill");
+const readEl   = document.getElementById("readout");
+const floorEl  = document.getElementById("floorNo");
+let introGone = false;
+let lastFloor = "";
+
+/* ===== 信息面板 / 研究档案页 / lightbox ===== */
+const scrimEl = document.getElementById("scrim");
+const panelEl = document.getElementById("panel");
+const workEl  = document.getElementById("work");
+const lbEl    = document.getElementById("lightbox");
+const lbImg   = document.getElementById("lbImg");
+let curIdx = -1;
+
+const ACT_NAME = { up: "上升", down: "下降", thru: "穿越", stay: "停留" };
+const splitTags = s => String(s || "").split(/[；;]/).map(x => x.trim()).filter(Boolean);
+const esc = s => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+function metaItem(k, v) {
+  if (!v) return "";
+  return '<div><div class="k">' + k + '</div><div class="v">' + esc(v) + '</div></div>';
+}
+
+/* --- v19 拿下照片：从墙上飞出 → 画面正中 → 点击翻面看简介 ---
+   位移用 left/top/width/height 过渡，翻面用 rotateY，两者互不干扰 */
+let peelEl = null, peelIdx = -1, peelFlipped = false;
+
+/* 把墙上卡片的 3D 位置/尺寸/倾角换算成屏幕像素矩形 */
+function cardScreenRect(obj) {
+  const g = obj.geometry && obj.geometry.parameters;
+  if (!g) return null;
+  obj.updateWorldMatrix(true, false);
+  const c = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
+  const ex = new THREE.Vector3(g.width / 2, 0, 0).applyMatrix4(obj.matrixWorld);
+  const ey = new THREE.Vector3(0, g.height / 2, 0).applyMatrix4(obj.matrixWorld);
+  const W = window.innerWidth, H = window.innerHeight;
+  c.project(camera); ex.project(camera); ey.project(camera);
+  if (c.z > 1) return null;                       // 相机背后
+  const px = (c.x + 1) / 2 * W, py = (-c.y + 1) / 2 * H;
+  const exx = (ex.x + 1) / 2 * W, exy = (-ex.y + 1) / 2 * H;
+  const eyx = (ey.x + 1) / 2 * W, eyy = (-ey.y + 1) / 2 * H;
+  const hw = Math.hypot(exx - px, exy - py), hh = Math.hypot(eyx - px, eyy - py);
+  if (hw < 4 || hh < 4) return null;
+  return { x: px - hw, y: py - hh, w: hw * 2, h: hh * 2, angle: Math.atan2(exy - py, exx - px) };
+}
+function setPeelRect(el, r) {
+  el.style.left = r.x + "px"; el.style.top = r.y + "px";
+  el.style.width = r.w + "px"; el.style.height = r.h + "px";
+}
+function openPeel(i, mesh) {
+  const c = CASES[i];
+  if (!c || !c.imgs || !c.imgs.length) return;
+  closePeel(true);                                 // 清掉可能残留的旧卡
+  curIdx = i; peelIdx = i; peelFlipped = false;
+  const from = cardScreenRect(mesh);
+  const g = mesh.geometry.parameters, aspect = g.width / g.height;
+  /* 目标：画面正中，高度约 62vh，宽度按原图比例、不超限 */
+  const W = window.innerWidth, H = window.innerHeight;
+  let h = Math.min(H * 0.62, 540), w = h * aspect;
+  const maxW = Math.min(W * 0.52, 600);
+  if (w > maxW) { w = maxW; h = w / aspect; }
+  const to = { x: (W - w) / 2, y: (H - h) / 2, w, h, angle: 0 };
+
+  const el = document.createElement("div");
+  el.id = "peelCard";
+  const sr = SERIES[c.series];
+  el.innerHTML =
+    '<div class="pc-face pc-front"><img src="' + c.imgs[0] + '" alt=""></div>' +
+    '<div class="pc-face pc-back">' +
+      '<div class="pc-head"><span class="pc-cat">' + esc((sr ? sr.en : (c.cat || "")) + " · " + c.code) + '</span><span class="pc-close">Close</span></div>' +
+      '<div class="pc-body">' +
+      '<div class="pc-title">' + esc(c.name) + '</div>' +
+      '<div class="pc-meta">' +
+        metaItem("Author", c.author) + metaItem("Year", c.year) +
+        metaItem("Medium", c.media) + metaItem("Category", c.dim || c.cat) +
+      '</div>' +
+      '<a class="pc-more">查看详细解释 →</a>' +
+      '<div class="pc-hint">点击卡片翻回照片 · 点击空白处放回墙面</div>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(el);
+  const r0 = from || { x: to.x + to.w / 2 - 20, y: to.y + to.h / 2 - 20, w: 40, h: 40, angle: 0 };
+  setPeelRect(el, r0);
+  el.style.transform = "rotate(" + r0.angle + "rad) rotateY(0deg)";
+  el.style.opacity = from ? "1" : "0";
+  scrimEl.classList.add("show");
+  /* 下一帧启动飞行 */
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!el.isConnected) return;
+    el.style.transition = "left .58s cubic-bezier(.22,.8,.24,1), top .58s cubic-bezier(.22,.8,.24,1)," +
+      " width .58s cubic-bezier(.22,.8,.24,1), height .58s cubic-bezier(.22,.8,.24,1)," +
+      " transform .58s cubic-bezier(.22,.8,.24,1), opacity .3s ease";
+    setPeelRect(el, to);
+    el.style.transform = "rotate(0rad) rotateY(0deg)";
+    el.style.opacity = "1";
+  }));
+  /* 点击翻面 / 翻回（Close 胶囊与「查看详细解释」除外） */
+  el.addEventListener("click", e => {
+    if (e.target.classList.contains("pc-more") || e.target.classList.contains("pc-close")) return;
+    peelFlipped = !peelFlipped;
+    el.style.transition = "transform .55s cubic-bezier(.3,.7,.25,1)";
+    el.style.transform = "rotate(0rad) rotateY(" + (peelFlipped ? 180 : 0) + "deg)";
+  });
+  /* Close 胶囊 → 放回墙面 */
+  el.querySelector(".pc-close").addEventListener("click", e => {
+    e.stopPropagation();
+    closePeel(false);
+  });
+  /* 详细解释 → 进入档案页 */
+  el.querySelector(".pc-more").addEventListener("click", e => {
+    e.stopPropagation();
+    const idx = peelIdx;
+    closePeel(true);
+    openWork(idx);
+  });
+  peelEl = el;
+}
+function closePeel(instant) {
+  if (!peelEl) return;
+  const el = peelEl, idx = peelIdx;
+  peelEl = null; peelIdx = -1;
+  scrimEl.classList.remove("show");
+  const mesh = cardMeshes.find(m => m.userData.i === idx);
+  const to = (!instant && mesh) ? cardScreenRect(mesh) : null;
+  if (!to) { el.remove(); return; }
+  /* 飞回墙上原处（含原来的歪斜角），随后移除 */
+  el.style.pointerEvents = "none";
+  el.style.transition = "left .5s cubic-bezier(.4,0,.6,1), top .5s cubic-bezier(.4,0,.6,1)," +
+    " width .5s cubic-bezier(.4,0,.6,1), height .5s cubic-bezier(.4,0,.6,1)," +
+    " transform .5s cubic-bezier(.4,0,.6,1), opacity .28s ease .22s";
+  setPeelRect(el, to);
+  el.style.transform = "rotate(" + to.angle + "rad) rotateY(0deg)";
+  el.style.opacity = "0.0";
+  setTimeout(() => el.remove(), 800);
+}
+
+/* --- 侧边信息面板：快速认识作品 --- */
+function openPanel(i) {
+  const c = CASES[i];
+  if (!c) return;
+  curIdx = i;
+  const sr = SERIES[c.series];
+  document.getElementById("pCat").textContent = sr ? sr.en : (c.cat || "");
+  const pImg = document.getElementById("pImg"), pCap = document.getElementById("pImgCap");
+  if (c.imgs && c.imgs.length) {
+    pImg.src = c.imgs[0]; pImg.style.display = "";
+    pCap.textContent = c.code + " — 图片来源：调研资料"; pCap.style.display = "";
+  } else {
+    pImg.removeAttribute("src"); pImg.style.display = "none";
+    pCap.style.display = "none";
+  }
+  document.getElementById("pTitle").textContent = c.name;
+  document.getElementById("pMeta").innerHTML =
+    metaItem("Author", c.author) +
+    metaItem("Year", c.year) +
+    metaItem("Medium", c.media) +
+    metaItem("Category", c.dim || c.cat);
+  panelEl.scrollTop = 0;
+  scrimEl.classList.add("show");
+  panelEl.classList.add("show");
+}
+function closePanel() {
+  panelEl.classList.remove("show");
+  scrimEl.classList.remove("show");
+}
+
+/* ===== 档案层：三层标签系统 + 组合筛选 + 索引 + Detail Page =====
+   第一层：核心研究主题（全部案例 + 五个主题大类，单选，实时数量）
+   第二层：空间分析维度（动作 + / 楼梯特质 + / 机制 +）
+   第三层：各维度具体标签（维度内 OR，维度间 AND） */
+const THEMES = ["心理与惊悚", "阶级与秩序", "社区与日常", "形式与解构", "迷宫与视错觉"];
+const DICH = {"A-01":"生 / 死","A-02":"上 / 下","A-03":"上 / 下","A-04":"上 / 下","A-05":"上 / 下","A-06":"上 / 下","A-07":"禁止 / 通行","A-08":"平等 / 不公","A-09":"平等 / 不公","A-10":"禁止 / 通行","A-11":"禁止 / 通行","A-12":"平等 / 不公","A-13":"连 / 隔","A-14":"公 / 私","A-15":"平等 / 不公","A-16":"生 / 死","A-17":"上 / 下","A-18":"现实 / 梦境","A-19":"连 / 隔","A-20":"公 / 私","A-21":"公 / 私","A-22":"平等 / 不公","A-23":"连 / 隔","A-24":"公 / 私","A-25":"连 / 隔","A-26":"连 / 隔","A-27":"连 / 隔","A-28":"平等 / 不公","A-29":"上 / 下","A-30":"现实 / 梦境","A-31":"现实 / 梦境","A-32":"上 / 下","A-33":"现实 / 梦境","A-34":"现实 / 梦境","A-35":"连 / 隔","A-36":"禁止 / 通行","A-37":"公 / 私","A-38":"禁止 / 通行","A-39":"上 / 下","A-40":"禁止 / 通行","A-41":"动 / 静","A-42":"上 / 下","A-43":"连 / 隔","A-44":"现实 / 梦境","A-45":"生 / 死","A-46":"连 / 隔","A-47":"现实 / 梦境","A-48":"上 / 下","A-49":"现实 / 梦境","A-50":"连 / 隔","A-51":"连 / 隔","A-52":"禁止 / 通行","A-53":"连 / 隔","A-54":"上 / 下","A-55":"上 / 下","A-56":"公 / 私","A-57":"连 / 隔","A-58":"现实 / 梦境","A-59":"现实 / 梦境","B-01":"禁止 / 通行","B-02":"生 / 死","B-03":"上 / 下","B-04":"上 / 下","B-05":"上 / 下","B-07":"公 / 私","B-08":"上 / 下","B-09":"上 / 下","B-10":"上 / 下","B-11":"上 / 下","B-12":"上 / 下","B-13":"平等 / 不公","B-14":"平等 / 不公","B-15":"公 / 私","B-16":"禁止 / 通行","B-17":"连 / 隔","B-18":"分 / 合","B-19":"分 / 合","B-20":"公 / 私","B-21":"禁止 / 通行","B-22":"平等 / 不公","B-23":"分 / 合","B-24":"连 / 隔","B-25":"公 / 私","B-26":"公 / 私","B-27":"公 / 私","B-28":"连 / 隔","B-29":"分 / 合","B-30":"生 / 死","B-31":"生 / 死","B-32":"生 / 死","B-33":"动 / 静","B-34":"公 / 私","B-35":"上 / 下","B-36":"分 / 合","B-37":"连 / 隔","B-38":"生 / 死","B-39":"动 / 静","B-40":"分 / 合","B-41":"上 / 下","B-42":"上 / 下","B-43":"上 / 下","B-44":"公 / 私","B-45":"平等 / 不公","B-46":"连 / 隔","B-47":"分 / 合","B-48":"上 / 下","B-49":"平等 / 不公","B-50":"上 / 下","B-51":"分 / 合","B-52":"分 / 合","B-53":"分 / 合","B-54":"连 / 隔","C-01":"禁止 / 通行","C-02":"公 / 私","C-03":"动 / 静","C-04":"公 / 私","C-05":"上 / 下","C-06":"分 / 合","C-07":"现实 / 梦境","C-08":"上 / 下","C-09":"动 / 静","C-10":"现实 / 梦境","C-11":"现实 / 梦境","C-12":"现实 / 梦境","C-13":"动 / 静","C-14":"禁止 / 通行","C-15":"连 / 隔","C-16":"动 / 静","C-17":"上 / 下","C-18":"连 / 隔","C-19":"禁止 / 通行","C-20":"公 / 私","C-21":"分 / 合","D-01":"连 / 隔","D-02":"上 / 下","D-03":"公 / 私","D-04":"连 / 隔","D-05":"连 / 隔","D-06":"公 / 私","D-07":"连 / 隔","D-08":"连 / 隔","D-09":"连 / 隔","D-10":"禁止 / 通行","D-11":"连 / 隔","D-12":"分 / 合","D-13":"连 / 隔","D-14":"现实 / 梦境","D-15":"现实 / 梦境","D-16":"公 / 私","D-17":"连 / 隔","D-18":"上 / 下","D-19":"动 / 静","D-20":"动 / 静","D-21":"平等 / 不公","D-22":"连 / 隔"};
+CASES.forEach(c => { c.dich = DICH[c.code] || ""; });
+const DIMS = [
+  { key: "acts",  label: "动作",     get: c => (c.actsRaw && c.actsRaw.length) ? c.actsRaw : (c.acts || []).map(a => ACT_NAME[a] || a) },
+  { key: "trait", label: "楼梯特质", get: c => splitTags(c.trait) },
+  { key: "mech",  label: "机制",     get: c => splitTags(c.mech) }
+];
+/* 标签词表：全部收集自资料库，不新增内容 */
+const DIM_VOCAB = {};
+DIMS.forEach(d => {
+  const s = new Set();
+  CASES.forEach(c => d.get(c).forEach(t => s.add(t)));
+  DIM_VOCAB[d.key] = [...s];
+});
+/* 筛选状态：A 主题大类（单选）× B 动作 × C 特质 × D 机制（维度内多选 OR，维度间 AND） */
+const FIL = { theme: null, dich: new Set(), cat: new Set(), acts: new Set(), trait: new Set(), mech: new Set() };
+let dropDim = null;
+let curList = CASES.map((_, i) => i);   // 当前筛选结果（案例索引数组）
+let curImg  = 0;                        // Detail Page 当前图片序号
+
+const idxEl     = document.getElementById("wIndex");
+const hsDetail  = document.getElementById("hsDetail");
+const hsdBody   = document.getElementById("hsdBody");
+const galleryEl = document.getElementById("wGallery");
+
+/* 栅格变量：与滚动楼梯主页同一算法（格宽 = 视口宽 ÷ 最近整数格数）；
+   档案页左栏吸附整格，使绿条左右缘都落在格线上 */
+const setGridCell = () => {
+  const n = Math.max(1, Math.round(window.innerWidth / 32));
+  const cell = window.innerWidth / n;
+  document.documentElement.style.setProperty("--grid-cell", cell + "px");
+  const navCols = Math.max(8, Math.round(window.innerWidth * 0.56 / cell));
+  idxEl.style.width = navCols * cell + "px";
+  hsDetail.style.left = (navCols + 1) * cell + "px";  /* 详情层左缘 = 左栏 + 绿条，贴格线 */
+};
+setGridCell();
+window.addEventListener("resize", setGridCell);
+
+function matchCase(c) {
+  if (FIL.theme && c.theme !== FIL.theme) return false;
+  if (FIL.dich.size && !(c.dich && FIL.dich.has(c.dich))) return false;
+  if (FIL.cat.size && !(c.cat && FIL.cat.has(c.cat))) return false;
+  for (const d of DIMS) {
+    const sel = FIL[d.key];
+    if (sel.size && !d.get(c).some(t => sel.has(t))) return false;
+  }
+  return true;
+}
+function hasFil() { return !!FIL.theme || FIL.dich.size > 0 || FIL.cat.size > 0 || FIL.acts.size > 0 || FIL.trait.size > 0 || FIL.mech.size > 0; }
+function filteredIdx() { return CASES.map((c, i) => i).filter(i => matchCase(CASES[i])); }
+
+/* 第一层：全部案例 + 五个主题大类（单选，数量实时计算） */
+function buildNav() {
+  const nav = document.getElementById("wThemes");
+  nav.innerHTML = "";
+  const mkT = (label, val) => {
+    const b = document.createElement("button");
+    const n = val ? CASES.filter(c => c.theme === val).length : CASES.length;
+    b.innerHTML = esc(label) + ' <span class="cnt">' + n + "</span>";
+    if ((FIL.theme || null) === val) b.classList.add("on");
+    b.onclick = () => { FIL.theme = val; showIndex(); };
+    nav.appendChild(b);
+  };
+  mkT("全部案例", null);
+  THEMES.forEach(t => mkT(t, t));
+  /* 第二层：三个空间分析维度（筛选器） */
+  const row = document.getElementById("wDims");
+  row.innerHTML = "";
+  DIMS.forEach(d => {
+    const b = document.createElement("button");
+    b.innerHTML = esc(d.label) + ' <span class="pl">' + (dropDim === d.key ? "−" : "+") + "</span>";
+    if (FIL[d.key].size) b.classList.add("on");
+    b.onclick = () => { dropDim = (dropDim === d.key) ? null : d.key; refresh(); };
+    row.appendChild(b);
+  });
+}
+
+/* 维度下拉：展开该维度的全部已有标签 */
+function renderDrop() {
+  const el = document.getElementById("wDrop");
+  if (!dropDim) { el.className = "w-drop"; el.innerHTML = ""; return; }
+  const d = DIMS.find(x => x.key === dropDim);
+  el.className = "w-drop show";
+  el.innerHTML = '<div class="d-k">' + esc(d.label) + " 标签（数据库已有）</div>";
+  const wrap = document.createElement("div");
+  wrap.className = "d-tags";
+  DIM_VOCAB[dropDim].forEach(t => {
+    const b = document.createElement("button");
+    b.textContent = t;
+    if (FIL[dropDim].has(t)) b.classList.add("on");
+    b.onclick = () => {
+      if (FIL[dropDim].has(t)) FIL[dropDim].delete(t); else FIL[dropDim].add(t);
+      refresh();
+    };
+    wrap.appendChild(b);
+  });
+  el.appendChild(wrap);
+}
+
+/* 当前筛选 chips + 结果数量 + CLEAR ALL */
+function renderActive() {
+  const el = document.getElementById("wActive");
+  if (!hasFil()) { el.className = "w-active"; el.innerHTML = ""; return; }
+  el.className = "w-active show";
+  el.innerHTML = '<span class="a-k">FILTER</span>';
+  const mk = (label, isTheme, fn) => {
+    const b = document.createElement("button");
+    b.className = "chip" + (isTheme ? " theme" : "");
+    b.textContent = label + " ×";
+    b.onclick = fn;
+    el.appendChild(b);
+  };
+  if (FIL.theme) mk(FIL.theme, true, () => { FIL.theme = null; refresh(); });
+  DIMS.forEach(d => [...FIL[d.key]].forEach(t => mk(t, false, () => { FIL[d.key].delete(t); refresh(); })));
+  const cnt = document.createElement("span");
+  cnt.className = "a-n";
+  cnt.textContent = filteredIdx().length + " CASES";
+  el.appendChild(cnt);
+  const c = document.createElement("button");
+  c.className = "clear"; c.textContent = "CLEAR ALL";
+  c.onclick = () => clearFil();
+  el.appendChild(c);
+}
+
+/* ===== 档案筛选面板：筛选 Filter → 胶囊标签（主要二分 / 四大类 / 动作 / 楼梯特质） ===== */
+const FGROUPS = [
+  { key: "dich",  label: "主要二分 Dichotomy", main: true,
+    tags: ["上 / 下", "连 / 隔", "公 / 私", "现实 / 梦境", "禁止 / 通行", "分 / 合", "平等 / 不公", "动 / 静", "生 / 死"],
+    get: c => c.dich ? [c.dich] : [] },
+  { key: "cat",   label: "四大类 Category", main: false,
+    tags: ["影视", "建筑与空间", "文学与戏剧", "视觉艺术"],
+    get: c => c.cat ? [c.cat] : [] },
+  { key: "acts",  label: "动作标签 Action", main: false,
+    tags: ["上升", "下降", "停留（迷失）", "穿越（/连接）"],
+    get: DIMS[0].get },
+  { key: "trait", label: "楼梯特质标签 Trait", main: false,
+    tags: ["垂直方向性", "连续重复性", "阈限性", "重力性", "可见性", "压缩性"],
+    get: c => splitTags(c.trait) }
+];
+const wFilterEl = document.getElementById("wFilter");
+const wFilterBtn = document.getElementById("wFilterBtn");
+let filterBuilt = false;
+
+function renderFilter() {
+  wFilterEl.innerHTML = "";
+  const inner = document.createElement("div");
+  inner.className = "f-inner";
+  let k = 0;
+  FGROUPS.forEach(g => {
+    const grp = document.createElement("div");
+    grp.className = "f-group";
+    const lab = document.createElement("div");
+    lab.className = "f-label";
+    lab.textContent = g.label;
+    grp.appendChild(lab);
+    const tags = document.createElement("div");
+    tags.className = "f-tags";
+    g.tags.forEach(t => {
+      const b = document.createElement("span");
+      b.className = "f-cap" + (g.main ? " main" : "");
+      b.textContent = t;
+      b.style.setProperty("--d", Math.min(k * 0.018, 0.45) + "s"); /* 胶囊错峰入场 */
+      k++;
+      if (FIL[g.key].has(t)) b.classList.add("on");
+      b.setAttribute("role", "button");
+      b.onclick = () => {
+        if (g.main) {
+          /* 主要二分：单选——再点已选中的为取消，点其它的排他替换 */
+          const was = FIL.dich.has(t);
+          FIL.dich.clear();
+          tags.querySelectorAll(".f-cap.on").forEach(x => x.classList.remove("on"));
+          if (!was) { FIL.dich.add(t); b.classList.add("on"); }
+        } else {
+          if (FIL[g.key].has(t)) FIL[g.key].delete(t); else FIL[g.key].add(t);
+          b.classList.toggle("on");
+        }
+        updateFilterFoot();
+        updateBar(); /* 中缝绿条同步显示当前二分中英名 */
+        renderList(); /* 列表自带逐行错峰入场 */
+        renderGallery(); document.getElementById("wMain").scrollTop = 0; /* 右侧画廊同步筛选并回到顶部 */
+      };
+      tags.appendChild(b);
+    });
+    grp.appendChild(tags);
+    inner.appendChild(grp);
+    if (g.main) {
+      const div = document.createElement("div");
+      div.className = "f-div"; /* 主要二分与其他分类之间的分割线 */
+      inner.appendChild(div);
+    }
+  });
+  const foot = document.createElement("div");
+  foot.className = "f-foot";
+  foot.innerHTML = '<span id="fCount"></span><span class="f-clear" id="fClear" role="button">清除全部 Clear ×</span>';
+  inner.appendChild(foot);
+  wFilterEl.appendChild(inner);
+  document.getElementById("fClear").onclick = () => {
+    FGROUPS.forEach(g => FIL[g.key].clear());
+    wFilterEl.querySelectorAll(".f-cap.on").forEach(x => x.classList.remove("on"));
+    updateFilterFoot();
+    updateBar(); /* 清空后绿条恢复档案名 */
+    renderList();
+    renderGallery(); document.getElementById("wMain").scrollTop = 0;
+  };
+  updateFilterFoot();
+  filterBuilt = true;
+}
+function updateFilterFoot() {
+  const el = document.getElementById("fCount");
+  if (el) el.textContent = "筛选结果 Result — " + filteredIdx().length + " / " + CASES.length + " 个案例";
+}
+wFilterBtn.onclick = () => {
+  const open = wFilterEl.classList.toggle("open");
+  wFilterBtn.classList.toggle("on", open);
+  if (open && !filterBuilt) renderFilter();
+};
+
+/* ===== 索引页左上角：形变图标导航（与滚动楼梯主页同款帧动画） =====
+   本态 = 立方体（第 58 帧，立体楼梯一侧）；悬停图标或「滚动楼梯 Stair」→ 斜面片（第 0 帧）；
+   悬停「立体楼梯 3D」→ 立方体；移开回到本态 */
+(function () {
+  const nav = document.getElementById("wMorphNav");
+  const mc = document.getElementById("wMorphCanvas");
+  if (!nav || !mc) return;
+  const F = 192, N = 117, FLAT = 0, CUBE = 58;
+  const gridCell = () => {
+    const n = Math.max(1, Math.round(window.innerWidth / 32));
+    return window.innerWidth / n;
+  };
+  let SIZE = Math.round(gridCell() * 3);
+  const RATE = 59 / 850; // 帧/ms
+  const ctx = mc.getContext("2d");
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const applySize = () => {
+    SIZE = Math.round(gridCell() * 3);
+    mc.width = SIZE * dpr; mc.height = SIZE * dpr;
+    mc.style.width = SIZE + "px"; mc.style.height = SIZE + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  applySize();
+  const img = new Image();
+  img.onload = () => {
+    const draw = (f) => {
+      const i = Math.max(0, Math.min(N - 1, Math.round(f)));
+      ctx.clearRect(0, 0, SIZE, SIZE);
+      ctx.drawImage(img, i * F, 0, F, F, 0, 0, SIZE, SIZE);
+    };
+    let cur = FLAT, target = FLAT; /* 本态 = 斜面片（滚动楼梯形态） */
+    draw(cur);
+    window.addEventListener("resize", () => { applySize(); draw(cur); });
+    document.getElementById("wMorphIcon").addEventListener("mouseenter", () => { target = CUBE; });
+    nav.querySelectorAll(".nm-tip").forEach(t => {
+      t.addEventListener("mouseenter", () => { target = parseInt(t.dataset.frame, 10); });
+    });
+    nav.addEventListener("mouseleave", () => { target = FLAT; });
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = Math.min(now - last, 100);
+      last = now;
+      const fwd = (((target - cur) % N) + N) % N;
+      if (fwd > 0.5) {
+        const dir = fwd <= N / 2 ? 1 : -1;
+        const dist = dir === 1 ? fwd : N - fwd;
+        const step = Math.min(dist, RATE * dt);
+        cur = (((cur + dir * step) % N) + N) % N;
+        if (Math.abs(cur - N) < 0.5 || cur < 0.5) cur = 0;
+        draw(cur);
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+  img.src = "/icons/icon-morph-strip.png";
+  /* 点击图标：回滚动楼梯主页（内嵌时通知主页卸载，独立打开走镜像转场） */
+  document.getElementById("wMorphIcon").addEventListener("click", () => {
+    const docked = new URLSearchParams(location.search).has("from") && window.parent !== window;
+    if (docked) { window.parent.postMessage({ type: "liti-undock" }, "*"); return; }
+    exitToHome();
+  });
+  /* 「立体楼梯 3D」：关闭档案层，回到 3D 场景 */
+  document.getElementById("wMorph3d").addEventListener("click", closeAll);
+})();
+
+function clearFil() {
+  FIL.theme = null; FIL.dich.clear(); FIL.cat.clear(); FIL.acts.clear(); FIL.trait.clear(); FIL.mech.clear();
+  refresh();
+}
+/* 中缝绿条文字：选中「主要二分」时竖排显示该二分英文名，未选显示档案名 */
+const DICH_EN = {
+  "分 / 合": "SPLIT / UNITE", "上 / 下": "UP / DOWN", "动 / 静": "MOVE / REST",
+  "连 / 隔": "LINK / GAP", "公 / 私": "PUBLIC / PRIVATE", "禁止 / 通行": "STOP / PASS",
+  "平等 / 不公": "EQUAL / UNEQUAL", "生 / 死": "LIFE / DEATH", "现实 / 梦境": "REAL / DREAM"
+};
+function updateBar() {
+  const s = document.querySelector("#wBar span");
+  if (!s) return;
+  const d = [...FIL.dich][0];
+  s.textContent = d ? (DICH_EN[d] || "") : "Stairs Archive";
+}
+function refresh() { buildNav(); renderDrop(); renderActive(); renderList(); updateBar(); }
+
+/* 索引列表（hsa 版式）：名称居左大写，右侧小字 编号 / 作者 / 年份 */
+function renderList() {
+  curList = filteredIdx();
+  document.getElementById("wCount").textContent =
+    "INDEX — " + curList.length + " / " + CASES.length + " 个案例";
+  const el = document.getElementById("wList");
+  el.innerHTML = "";
+  curList.forEach((i, k) => {
+    const c = CASES[i];
+    const r = document.createElement("div");
+    r.className = "hs-row";
+    r.dataset.i = i;
+    r.style.animationDelay = Math.min(k * 0.02, 0.5) + "s"; /* 逐行错峰入场，封顶 0.5s */
+    const loc = [(c.author || "").split("｜")[0], c.year].filter(Boolean).join(" "); /* 不显示编号，人名年份间无间隔点 */
+    r.innerHTML =
+      '<span class="t"><span class="arr">→</span><span>' + esc(c.name) + "</span></span>" +
+      '<span class="loc">' + esc(loc) + "</span>";
+    if (i === curIdx && hsDetail.classList.contains("show")) r.classList.add("sel");
+    r.onclick = () => openDetail(i);
+    el.appendChild(r);
+  });
+}
+
+/* EXPLORE 画廊：右栏黑底错落排布有图片的案例；跟随筛选条件（filteredIdx） */
+function renderGallery() {
+  galleryEl.innerHTML = "";
+  filteredIdx().forEach(i => {
+    const c = CASES[i];
+    if (!c.imgs || !c.imgs.length) return;
+    const f = document.createElement("figure");
+    f.className = "hs-gal";
+    f.style.margin = ""; /* 由 nth-child 规则控制错落 */
+    f.innerHTML =
+      '<div class="im"><img loading="lazy" src="' + esc(c.imgs[0]) + '" alt="' + esc(c.name) + '"></div>' +
+      "<figcaption>" + esc(c.name) + "</figcaption>" +
+      '<div class="court">' + esc([c.code, (c.author || "").split("｜")[0], c.year].filter(Boolean).join(" · ")) +
+      (c.theme ? ' · <b>' + esc(c.theme) + "</b>" : "") + "</div>";
+    f.onclick = () => openDetail(i);
+    galleryEl.appendChild(f);
+  });
+}
+
+/* 索引视图：关闭详情覆盖层，清除选中（不重建列表） */
+function showIndex() {
+  hsDetail.classList.remove("show");
+  curIdx = -1;
+  idxEl.querySelectorAll(".hs-row.sel").forEach(r => r.classList.remove("sel"));
+}
+
+/*  RELATED LINKS 解析：从资料库链接字段提取 标签 + URL（不修改原文内容） */
+function parseLinks(text) {
+  const out = [], seen = new Set();
+  String(text || "").split(/\n+/).forEach(seg => {
+    const m = seg.match(/https?:\/\/[^\s()（）]+/);
+    if (!m) return;
+    const url = m[0];
+    if (seen.has(url)) return;
+    seen.add(url);
+    let label = seg.slice(0, m.index).replace(/[；;：:\s]+$/, "").trim();
+    if (!label) { try { label = new URL(url).hostname.replace(/^www\./, ""); } catch (e) { label = "LINK"; } }
+    out.push({ label, url });
+  });
+  return out;
+}
+
+/* Detail（hsa 版式）：整页黑底覆盖层，600ms 淡入；轮播左右半区点击切换 */
+let carIdx = 0, carCount = 0;
+function carGo(d) {
+  if (carCount < 2) return;
+  carIdx = (carIdx + d + carCount) % carCount;
+  const rail = hsdBody.querySelector(".hsd-rail");
+  const no = hsdBody.querySelector(".hsd-nav .no");
+  if (rail) rail.style.transform = "translateX(" + (-carIdx * 100) + "%)";
+  if (no) no.textContent = String(carIdx + 1).padStart(2, "0");
+}
+
+function openDetail(i) {
+  const c = CASES[i];
+  if (!c) return;
+  curIdx = i;
+  carIdx = 0;
+  carCount = (c.imgs || []).length;
+
+  const loc = [c.code, (c.author || "").split("｜")[0], c.year].filter(Boolean).join(" · ");
+  const paras = String(c.desc || "").split(/\n+/).map(x => x.trim()).filter(Boolean);
+
+  let h = '<div class="hsd-sec1">' +
+    '<h1 class="hsd-title">' + esc(c.name) + "</h1>" +
+    '<div class="hsd-loc">' + esc(loc) + (c.theme ? " · " + esc(c.theme) : "") + "</div>";
+  if (c.verb) h += '<div class="hsd-loc" style="color:#8ff766">' + esc(c.verb) + "</div>";
+  if (paras.length) h += '<div class="hsd-desc">' + paras.map(p => "<p>" + esc(p) + "</p>").join("") + "</div>";
+  h += "</div>";
+
+  /* 图片轮播 */
+  if (carCount) {
+    h += '<div class="hsd-car"><div class="hsd-car-win"><div class="hsd-rail">' +
+      c.imgs.map(src => '<div class="hsd-slide"><img src="' + esc(src) + '" alt="' + esc(c.name) + '"></div>').join("") +
+      "</div>";
+    if (carCount > 1) h += '<div class="hsd-zone l" data-d="-1"></div><div class="hsd-zone r" data-d="1"></div>';
+    h += "</div>" +
+      '<div class="hsd-nav"><span class="no">01</span><span class="slash">/</span><span>' + String(carCount).padStart(2, "0") + "</span></div></div>";
+  }
+
+  /* 项目信息 • 列表 */
+  const meta = [];
+  if (c.code) meta.push("编号 CODE — " + c.code + (c.cat ? " · " + c.cat : ""));
+  if (c.author) meta.push("作者 AUTHOR — " + c.author);
+  if (c.year) meta.push("年份 YEAR — " + c.year);
+  if (c.media) meta.push("类型 TYPE — " + c.media);
+  const tags = [];
+  if (c.theme) tags.push(c.theme);
+  (c.actsRaw && c.actsRaw.length ? c.actsRaw : (c.acts || []).map(a => ACT_NAME[a] || a)).forEach(a => tags.push(a));
+  splitTags(c.trait).forEach(t => tags.push(t));
+  splitTags(c.mech).forEach(t => tags.push(t));
+  if (tags.length) meta.push("标签 TAGS — " + tags.join(" · "));
+  if (meta.length) {
+    h += '<div class="hsd-k">Information</div><ul class="hsd-list">' +
+      meta.map(m => "<li>" + esc(m) + "</li>").join("") + "</ul>";
+  }
+
+  /* 相关链接 */
+  const links = parseLinks(c.link);
+  if (links.length) {
+    h += '<div class="hsd-k">Related Links</div><div class="hsd-links">' +
+      links.map(L => '<a href="' + esc(L.url) + '" target="_blank" rel="noopener">' + esc(L.label) + "</a>").join("") + "</div>";
+  }
+
+  /* 原文 */
+  if (c.src) h += '<div class="hsd-k">Original Text</div><div class="hsd-src">' + esc(c.src) + "</div>";
+
+  hsdBody.innerHTML = h;
+  hsdBody.querySelectorAll(".hsd-zone").forEach(z => {
+    z.addEventListener("click", () => carGo(+z.dataset.d));
+  });
+  hsdBody.querySelectorAll(".hsd-slide img").forEach(im => {
+    im.addEventListener("click", () => openLightbox(im.src));
+  });
+
+  hsDetail.classList.add("show");
+  hsDetail.scrollTop = 0;
+  /* 只移动选中标记，不重建列表（避免每次点条目整表重刷） */
+  idxEl.querySelectorAll(".hs-row.sel").forEach(r => r.classList.remove("sel"));
+  const selRow = idxEl.querySelector('.hs-row[data-i="' + i + '"]');
+  if (selRow) {
+    selRow.classList.add("sel");
+    selRow.scrollIntoView({ block: "nearest" });
+  }
+}
+
+/* 打开档案层：面板「查看详细解释」直接进入该案例 Detail（hsa 覆盖层） */
+let galleryBuilt = false;
+function openWork(i) {
+  dropDim = null;
+  if (!galleryBuilt) { galleryBuilt = true; renderGallery(); }
+  openDetail(i);
+  workEl.classList.add("show");
+  document.body.classList.add("work-open");   /* 隐藏 3D 浮层控件 */
+}
+
+/* 返回楼梯间：3D 场景从未销毁，位置与视角自然保留。
+   WORK_ONLY（直达档案）模式下本页没有 3D 场景，返回 = 跳转独立立体楼梯页 */
+function closeWork() {
+  if (WORK_ONLY) {
+    const p = new URLSearchParams(location.search);
+    p.delete("work"); p.delete("dich");
+    location.href = location.pathname + (p.toString() ? "?" + p : "");
+    return;
+  }
+  workEl.classList.remove("show");
+  document.body.classList.remove("work-open");
+}
+function closeAll()  { closeWork(); closePanel(); closePeel(); }
+
+/* --- lightbox --- */
+function openLightbox(src) { lbImg.src = src; lbEl.classList.add("show"); }
+function closeLightbox()   { lbEl.classList.remove("show"); }
+lbEl.addEventListener("click", closeLightbox);
+
+document.getElementById("pClose").addEventListener("click", closePanel);
+document.getElementById("pMore").addEventListener("click", () => openWork(curIdx));
+document.getElementById("wBack").addEventListener("click", closeAll);
+/* 返回主页镜像转场：案例条目按上下位置逐条向右收进绿条（错峰），
+   黑栏右撤、绿条消隐后跳转主页；转场期间预取主页，跳转时命中缓存 */
+function exitToHome() {
+  if (workEl.classList.contains("work-exit")) return;
+  const vh = window.innerHeight;
+  document.querySelectorAll("#wList .hs-row").forEach(r => {
+    const rc = r.getBoundingClientRect();
+    const off = rc.bottom < -200 || rc.top > vh + 200;
+    const order = off ? 0 : Math.max(0, Math.min(1, rc.top / vh));
+    r.style.setProperty("--xd", (0.05 + order * 0.32).toFixed(3) + "s");
+  });
+  workEl.classList.add("work-exit");
+  try { sessionStorage.setItem("fromIndex", "1"); } catch (e) { /* 隐私模式忽略 */ }
+  try {
+    const l = document.createElement("link"); l.rel = "prefetch"; l.href = "/";
+    document.head.appendChild(l);
+    fetch("/", { credentials: "same-origin" }).catch(() => {});
+  } catch (e) { /* 预取失败不影响正常跳转 */ }
+  setTimeout(() => {
+    try { window.top.location.href = "/"; } catch (err) { window.location.href = "/"; }
+  }, 1000);
+}
+/* 「楼梯间 Stairwell」→ 镜像转场回滚动楼梯主页（内嵌时通知主页卸载） */
+document.getElementById("wHomeLink").addEventListener("click", () => {
+  const docked = new URLSearchParams(location.search).has("from") && window.parent !== window;
+  if (docked) { window.parent.postMessage({ type: "liti-undock" }, "*"); return; }
+  exitToHome();
+});
+document.getElementById("hsdBack").addEventListener("click", showIndex);
+document.getElementById("hsdClose").addEventListener("click", showIndex);
+document.getElementById("wMenu").addEventListener("click", showIndex);
+scrimEl.addEventListener("click", closeAll);
+window.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (lbEl.classList.contains("show")) closeLightbox();
+  else if (peelEl) closePeel();
+  else if (hsDetail.classList.contains("show")) showIndex();
+  else if (workEl.classList.contains("show")) closeAll();
+  else closePanel();
+});
+/* 面板 / 档案页 / 遮罩（照片翻开）内滚动不驱动镜头 */
+[panelEl, workEl, scrimEl].forEach(el => {
+  el.addEventListener("wheel", e => e.stopPropagation(), { passive: true });
+  el.addEventListener("touchmove", e => e.stopPropagation(), { passive: true });
+});
+
+/* 交接版修改：删除开场过渡页，进入即直达 3D 楼梯间场景 */
+introGone = true;
+introEl.style.display = "none";
+
+/* 主页导航「索引 INDEX」直达：/liti/index.html?work=1 → 直接打开档案索引（不指定条目，无滑入过渡） */
+if (new URLSearchParams(location.search).get("work")) {
+  const params = new URLSearchParams(location.search);
+  /* 主页台阶直达：?dich=0..8 → 预选对应的「主要二分」筛选（与主页台阶顺序一致） */
+  const DICH_ORDER = ["分 / 合", "上 / 下", "动 / 静", "连 / 隔", "公 / 私", "禁止 / 通行", "平等 / 不公", "生 / 死", "现实 / 梦境"];
+  const di = parseInt(params.get("dich") || "", 10);
+  if (di >= 0 && di < DICH_ORDER.length) {
+    FIL.dich.add(DICH_ORDER[di]);
+    wFilterEl.classList.add("open");       /* 展开筛选面板，胶囊显示选中态 */
+    wFilterBtn.classList.add("on");
+    renderFilter();
+  }
+  renderGallery(); galleryBuilt = true;
+  refresh();
+  workEl.style.transition = "none";
+  workEl.classList.add("show");
+  document.body.classList.add("work-open");
+  /* 从主页转场直达：内容快速淡入，掩盖版面交接的细微跳变（不用 rAF，后台标签页不绘帧） */
+  workEl.style.opacity = "0";
+  void workEl.offsetWidth;   /* 强制回流，让 0 先提交 */
+  workEl.style.transition = "opacity 0.22s ease";
+  workEl.style.opacity = "1";
+  setTimeout(() => { workEl.style.transition = ""; }, 260);
+  /* 首屏遮盖：内容就绪后淡出移除（双保险：3s 后强制移除） */
+  const cov = document.getElementById("bootCover");
+  if (cov) {
+    const drop = () => {
+      cov.style.transition = "opacity 0.35s ease";
+      cov.style.opacity = "0";
+      setTimeout(() => cov.remove(), 420);
+    };
+    setTimeout(drop, 250);
+    setTimeout(() => { if (cov.parentNode) cov.remove(); }, 3000);
+  }
+}
+
+/* ---------- 渲染循环 ---------- */
+const clock = new THREE.Clock();
+
+/* 线条对象在首帧统一构建（此时所有几何已描边完毕） */
+let linesBuilt = false;
+
+function tick() {
+  requestAnimationFrame(tick);
+  const t = clock.getElapsedTime();
+
+  if (!linesBuilt) {
+    linesBuilt = true;
+    if (!WHITE_MODEL) {
+      scene.add(buildLines(sketchPts, 1, 0.006));      // 主描边：细黑线
+      scene.add(buildLines(hatchPts, 0.22, 0.003));    // 亮部排线：细淡黑线
+    }
+  }
+
+  /* 平滑逼近目标进度；经过照片墙停止点时按 dwellFactor 缓行 */
+  const dwell = dwellFactor(vs.p);
+  vs.p += (vs.target - vs.p) * 0.045 * dwell;
+  if (Math.abs(vs.target - vs.p) < 0.0004) vs.p = vs.target;
+
+  if (!introGone && vs.target > 0.004) {
+    introGone = true;
+    introEl.classList.add("gone");
+  }
+
+  /* 行走：位置沿路径匀速推进（滚动驱动，带平滑加减速惯性） */
+  const r = ride(vs.p);
+  const y = r.y;
+  const c = r.c;                                          // 已爬升楼层数（连续）
+  const wp = walkPos(c);
+
+  /* 初始朝向：正对北侧照片墙，只设一次，之后绝不自动转向 */
+  if (!look.init) {
+    look.init = true;
+    look.yaw = look.yawT = 0;                       // 相机默认朝 -z，即北面照片墙
+  }
+  /* 平滑逼近目标朝向：慢速、稳定、无晃动 */
+  look.yaw   += (look.yawT - look.yaw) * LOOK_EASE;
+  look.pitch += (look.pitchT - look.pitch) * LOOK_EASE;
+
+  camera.rotation.order = "YXZ";
+  movePlayer(wp.x, y, wp.z);                          // 胶囊碰撞解算：连续子步 + 滑动，防穿模
+  camera.position.copy(PLAYER.pos);
+  camera.rotation.set(look.pitch, look.yaw, 0);
+  updateCollisionDebug();                             // 碰撞调试可视化（默认关闭）
+
+  /* 浮尘缓升 */
+  const arr = dustGeo.attributes.position.array;
+  for (let i = 0; i < DUST_N; i++) {
+    arr[i * 3 + 1] += 0.0012;
+    if (arr[i * 3 + 1] > WALL_TOP) arr[i * 3 + 1] = 0;
+  }
+  dustGeo.attributes.position.needsUpdate = true;
+
+  /* UI：进度 / 系列楼层 */
+  const pct = Math.round(vs.p * 100);
+  fillEl.style.width = pct + "%";
+  readEl.textContent = "ASCENT — " + String(pct).padStart(3, "0");
+  const fl = "ABCD"[Math.max(0, Math.min(LEVELS - 1, Math.floor(c)))];
+  if (fl !== lastFloor) {
+    lastFloor = fl;
+    floorEl.innerHTML = "<i>" + fl + "</i> " + SERIES[fl].zh;
+  }
+
+  renderer.render(scene, camera);
+}
+if (!WORK_ONLY) {
+  tick();
+  /* 面板不可见时的自检截图钩子：渲染一帧并返回缩略 dataURL */
+  window.__snap = function (w) {
+    renderer.render(scene, camera);
+    const cw = w || 640;
+    const ch = Math.round(cw * canvas.height / canvas.width);
+    const c2 = document.createElement("canvas");
+    c2.width = cw; c2.height = ch;
+    c2.getContext("2d").drawImage(canvas, 0, 0, cw, ch);
+    return c2.toDataURL("image/jpeg", 0.72);
+  };
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+}
+document.body.classList.add("ready");
+</script>
+
+<script>
+/* 顶部导航栏悬停显隐：鼠标移到顶部区域 → 导航栏从上向下滑入；
+   移开（低于 140px）→ 从下往上滑出隐藏。72/140 形成迟滞区间，
+   鼠标停留在导航条内时不会抖动。
+   位移用定时器逐帧插值驱动（指数趋近，手感同 ease-out），不依赖
+   CSS transition / rAF——页面被系统判定为 hidden 时两者都会暂停；
+   hidden 状态下直接瞬移到位（反正不可见），可见时平滑滑动。 */
+(function () {
+  const header = document.querySelector("header");
+  if (!header) return;
+  let target = -100, cur = -100, timer = null;
+  const apply = () => { header.style.transform = "translateY(" + cur + "%)"; };
+  const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+  const step = () => {
+    if (document.hidden) { cur = target; apply(); stop(); return; }
+    cur += (target - cur) * 0.18;
+    if (Math.abs(target - cur) < 0.5) { cur = target; apply(); stop(); return; }
+    apply();
+  };
+  const set = (v) => {
+    const t = v ? 0 : -100;
+    if (t === target) return;
+    target = t;
+    document.body.classList.toggle("nav-on", v);
+    if (document.hidden) { cur = target; apply(); return; }
+    if (!timer) timer = setInterval(step, 16);
+  };
+  window.addEventListener("mousemove", (e) => {
+    if (e.clientY <= 72) set(true);
+    else if (e.clientY >= 240) set(false); /* 大图标 + 提示条更高，隐藏阈值下移 */
+  }, { passive: true });
+  apply();
+})();
+</script>
+
+<script>
+/* 导航栏行为：「滚动楼梯 Stair」返回主页 + 右侧时钟。
+   被主页 iframe 内嵌（?from=text-stair）时 postMessage 让主页执行淡出卸载；
+   独立打开 /liti 时直接跳转顶部窗口到 /。 */
+(function () {
+  const back = document.getElementById("navBack");
+  const goBack = () => {
+    const docked = new URLSearchParams(location.search).has("from") && window.parent !== window;
+    if (docked) { window.parent.postMessage({ type: "liti-undock" }, "*"); return; }
+    try { window.top.location.href = "/"; } catch (err) { window.location.href = "/"; }
+  };
+
+  /* 形变图标 = 返回按钮：本态立方体（第 58 帧），悬停形变为斜面片预览，
+     移开回到立方体；点击形变到斜面片后返回滚动楼梯 */
+  const mc = document.getElementById("morphCanvas");
+  if (back && mc) {
+    const F = 192, N = 117, FLAT = 0, CUBE = 58;
+    /* 图标占 3×3 格（格宽 = 视口宽 ÷ 最近整数格数，与主页同一算法） */
+    const gridCell = () => {
+      const n = Math.max(1, Math.round(window.innerWidth / 32));
+      return window.innerWidth / n;
+    };
+    let SIZE = Math.round(gridCell() * 3);
+    const RATE = 59 / 850; // 帧/ms
+    const ctx = mc.getContext("2d");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const applySize = () => {
+      SIZE = Math.round(gridCell() * 3);
+      mc.width = SIZE * dpr; mc.height = SIZE * dpr;
+      mc.style.width = SIZE + "px"; mc.style.height = SIZE + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    applySize();
+    const img = new Image();
+    img.onload = () => {
+      const draw = (f) => {
+        const i = Math.max(0, Math.min(N - 1, Math.round(f)));
+        ctx.clearRect(0, 0, SIZE, SIZE);
+        ctx.drawImage(img, i * F, 0, F, F, 0, 0, SIZE, SIZE);
+      };
+      let cur = CUBE, target = CUBE, leaving = false;
+      draw(cur);
+      window.addEventListener("resize", () => { applySize(); draw(cur); });
+      back.addEventListener("mouseenter", () => { target = FLAT; });
+      back.addEventListener("mouseleave", () => { if (!leaving) target = CUBE; });
+      back.addEventListener("click", () => { leaving = true; target = FLAT; });
+      /* 「滚动楼梯 Stair」提示条 = 同一个返回动作（带形变） */
+      const tip = document.getElementById("navBackTip");
+      if (tip) tip.addEventListener("click", () => { back.click(); });
+      let last = performance.now();
+      const tick = (now) => {
+        const dt = Math.min(now - last, 100);
+        last = now;
+        const fwd = (((target - cur) % N) + N) % N;
+        if (fwd > 0.5) {
+          const dir = fwd <= N / 2 ? 1 : -1;
+          const dist = dir === 1 ? fwd : N - fwd;
+          const step = Math.min(dist, RATE * dt);
+          cur = (((cur + dir * step) % N) + N) % N;
+          if (Math.abs(cur - N) < 0.5 || cur < 0.5) cur = 0;
+          draw(cur);
+        } else if (leaving) {
+          leaving = false;
+          goBack(); // 形变完成 → 返回滚动楼梯
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    };
+    img.src = "/icons/icon-morph-strip.png";
+  }
+  const clock = document.getElementById("navClock");
+  if (clock) {
+    const tick = () => {
+      clock.textContent = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    };
+    tick();
+    setInterval(tick, 20000);
+  }
+})();
+</script>
+
+</body>
+</html>
