@@ -1904,6 +1904,34 @@ wFilterBtn.onclick = () => {
     ab.querySelector(".ab-col.left").style.width = lw + "px";
     ab.querySelector(".ab-bar").style.left = lw + "px";
   };
+  /* 防溢出适配：节标题 / H2 是不换行的单行，窗口变窄时可能超出所在栏
+     穿过绿条。每次布局时测量自然宽度，超出栏宽就按比例统一缩小字号，
+     任何窗口尺寸下都不会溢出 */
+  const fitText = () => {
+    const items = [...ab.querySelectorAll(".ab-tag, #about h2")];
+    if (!items.length) return;
+    /* 先还原内联缩放与吸附宽度，测自然宽度 */
+    items.forEach(el => {
+      el.style.fontSize = "";
+      el.style.width = "";
+      el.querySelectorAll(".en").forEach(e => { e.style.fontSize = ""; });
+    });
+    let k = 1;
+    items.forEach(el => {
+      const col = el.closest(".ab-col") || ab;
+      const cs = getComputedStyle(col);
+      const avail = col.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const w = el.scrollWidth;
+      if (w > avail && w > 0) k = Math.min(k, avail / w);
+    });
+    if (k >= 0.999) return;
+    items.forEach(el => {
+      el.style.fontSize = Math.max(10, Math.floor(parseFloat(getComputedStyle(el).fontSize) * k)) + "px";
+      el.querySelectorAll(".en").forEach(e => {
+        e.style.fontSize = Math.max(9, Math.floor(parseFloat(getComputedStyle(e).fontSize) * k)) + "px";
+      });
+    });
+  };
   /* 标签上边缘吸附：离上一个版块距离不足半格整数倍时补齐，
      保证每个描边长方形初始都落在栅格线上（offsetTop 相对 .ab-cols，顶栏正好 1 格） */
   const snapTagTops = () => {
@@ -1915,7 +1943,7 @@ wFilterBtn.onclick = () => {
       if (delta > 1) t.style.marginTop = delta + "px";
     });
   };
-  const snapAll = () => { snapCols(); snapTags(); snapTagTops(); };
+  const snapAll = () => { snapCols(); fitText(); snapTags(); snapTagTops(); };
   const open = () => { ab.classList.add("open"); ab.scrollTop = 0; snapAll(); };
   window.addEventListener("resize", snapAll);
   const close = () => {
