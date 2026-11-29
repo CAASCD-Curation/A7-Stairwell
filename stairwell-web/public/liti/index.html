@@ -946,10 +946,10 @@ if (new URLSearchParams(location.search).has("about")) {
   #about .ab-tag {
     display: block; box-sizing: border-box;
     margin: 0 0 calc(var(--grid-cell, 32px) / 2);
-    font-size: var(--ab-tag-fs, 40px); font-weight: 700; letter-spacing: var(--ab-tag-ls, 0.19em); text-transform: uppercase;
+    font-size: var(--ab-tag-fs, 25px); font-weight: 700; letter-spacing: var(--ab-tag-ls, 0.19em); text-transform: uppercase;
     white-space: nowrap;
   }
-  #about .ab-tag .en { font-size: var(--ab-tag-en-fs, 40px); margin-left: 0.45em; }
+  #about .ab-tag .en { font-size: var(--ab-tag-en-fs, 19px); margin-left: 0.45em; }
   #about .ab-blk { margin-bottom: var(--grid-cell, 32px); }
   #about .ab-col p {
     margin: 0 0 calc(var(--grid-cell, 32px) / 2);
@@ -962,7 +962,7 @@ if (new URLSearchParams(location.search).has("about")) {
   }
   #about .ab-col p:last-child { margin-bottom: 0; }
   #about .ab-quote {
-    font-size: var(--ab-quote-fs, 40px); font-weight: 500; line-height: var(--ab-quote-lh, 1.5);
+    font-size: var(--ab-quote-fs, 42px); font-weight: 500; line-height: var(--ab-quote-lh, 1.55);
     border-left: calc(var(--grid-cell, 32px) / 8) solid #8ff766;
     padding-left: calc(var(--grid-cell, 32px) / 2);
   }
@@ -972,7 +972,7 @@ if (new URLSearchParams(location.search).has("about")) {
   }
   #about h2 {
     margin: 0 0 calc(var(--grid-cell, 32px) / 2);
-    font-weight: 100; font-size: var(--ab-h2-fs, 76px);
+    font-weight: 100; font-size: var(--ab-h2-fs, 83px);
     line-height: calc(var(--grid-cell, 32px) * 2.5); letter-spacing: 0.02em; text-transform: uppercase;
   }
   /* 展览单元：行距与左栏正文一致（18px × 1.6）；可点击跳转对应二分筛选，hover 变绿 */
@@ -1937,7 +1937,7 @@ wFilterBtn.onclick = () => {
   const about = document.getElementById("about");
   const root = document.getElementById("typo");
   const body = document.getElementById("typoBody");
-  const KEY = "about-type-v2";
+  const KEY = "about-type-v3";
   /* 变量配置：分组 → 滑杆（var / 标签 / 默认 / 最小 / 最大 / 步长 / 单位） */
   const GROUPS = [
     { name: "策展论述 · 中文正文", rows: [
@@ -1949,14 +1949,14 @@ wFilterBtn.onclick = () => {
       { v: "--ab-en-lh", l: "行距", d: 1.6, min: 1.2, max: 2.6, step: 0.05, u: "" },
       { v: "--ab-en-ls", l: "字距", d: 0, min: 0, max: 0.3, step: 0.01, u: "em" } ] },
     { name: "大标题 H2", rows: [
-      { v: "--ab-h2-fs", l: "字号", d: 76, min: 24, max: 96, step: 1, u: "px" } ] },
+      { v: "--ab-h2-fs", l: "字号", d: 83, min: 24, max: 96, step: 1, u: "px" } ] },
     { name: "节标题标签", rows: [
-      { v: "--ab-tag-fs", l: "中文", d: 40, min: 15, max: 60, step: 1, u: "px" },
-      { v: "--ab-tag-en-fs", l: "英文", d: 40, min: 15, max: 60, step: 1, u: "px" },
+      { v: "--ab-tag-fs", l: "中文", d: 25, min: 15, max: 60, step: 1, u: "px" },
+      { v: "--ab-tag-en-fs", l: "英文", d: 19, min: 15, max: 60, step: 1, u: "px" },
       { v: "--ab-tag-ls", l: "字距", d: 0.19, min: 0, max: 0.5, step: 0.01, u: "em" } ] },
     { name: "核心概念引言", rows: [
-      { v: "--ab-quote-fs", l: "字号", d: 40, min: 18, max: 72, step: 1, u: "px" },
-      { v: "--ab-quote-lh", l: "行距", d: 1.5, min: 1.1, max: 2.2, step: 0.05, u: "" } ] },
+      { v: "--ab-quote-fs", l: "字号", d: 42, min: 18, max: 72, step: 1, u: "px" },
+      { v: "--ab-quote-lh", l: "行距", d: 1.55, min: 1.1, max: 2.2, step: 0.05, u: "" } ] },
     { name: "展览单元", rows: [
       { v: "--ab-unit-fs", l: "中文", d: 24, min: 12, max: 32, step: 1, u: "px" },
       { v: "--ab-unit-en-fs", l: "英文", d: 20, min: 12, max: 32, step: 1, u: "px" },
