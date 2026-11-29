@@ -689,8 +689,8 @@ if (new URLSearchParams(location.search).has("about")) {
   #lightbox img { border: 1px solid #111111; }
 
   /* ===== 排版调节小工具 ===== */
-  #typo { position: fixed; right: 18px; bottom: 18px; z-index: 500; font-family: inherit; display: none; }
-  #about.open ~ #typo { display: block; }
+  /* 排版小工具暂时隐藏（功能代码保留，恢复时删除 !important 这行即可） */
+  #typo { position: fixed; right: 18px; bottom: 18px; z-index: 500; font-family: inherit; display: none !important; }
   #typoToggle {
     display: block; margin-left: auto;
     background: #ffffff; color: #111111;
